@@ -69,3 +69,6 @@ function App() {
   );
 }
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
+
+// Test hook: lets automated checks drive the app (enabled with localStorage "reroute-debug").
+if (localStorage.getItem("reroute-debug")) import("./actions").then(a => { (window as any).__reroute = { useStore, ...a }; });
