@@ -147,3 +147,7 @@ main { background: #1a1b1f; }
 .midirow em { color: #9ca3af; font-style: normal; } .midirow button { background: #2c2f3a; border: 1px solid #3a3f4d; color: inherit; border-radius: 5px; padding: 3px 10px; cursor: pointer; } .midirow button:disabled { opacity: .4; cursor: default; }
 .midisel { width: calc(100% - 20px); margin: 4px 10px; background: #14161b; color: inherit; border: 1px solid #323948; border-radius: 6px; padding: 6px; }
 .sl { display: flex; align-items: center; gap: 6px; min-width: 0; } .sl input { flex: 1; min-width: 0; } .sl span { width: 36px; text-align: right; font-size: 11px; color: #c4c4cc; font-variant-numeric: tabular-nums; }
+/* an unconnected matrix cell shows a "+" when hovered, to connect that channel to that output */
+.cell.empty { position: relative; }
+.cell.empty::after { content: "+"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 300; color: #4ade80; opacity: 0; transition: opacity 120ms; pointer-events: none; }
+.cell.empty:hover::after, .cell.empty:focus-visible::after { opacity: 1; }
