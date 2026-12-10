@@ -2,6 +2,7 @@ import { Catalog, inTauri, loadLayout, saveLayout } from "./engine";
 import { addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
 import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
+import { MidiMap, openMidi, startMidi, useMidi } from "./midi";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
@@ -19,6 +20,8 @@ interface Layout {
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
   /** Which output is monitored, and on which device. */
   monitor?: { target: string | null; device: { id: string; name: string } | null };
+  /** MIDI controller: the input being listened to and which control drives which volume/mute. */
+  midi?: { port: string | null; maps: MidiMap[] };
 }
 
 const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -42,6 +45,7 @@ function snapshot(defaultsAdded: boolean): Layout {
     if (ch && mix) L.cables.push({ ch, mix, db, mute: !!st.xpMute[kk] });
   }
   L.monitor = { target: st.monitor.target, device: st.monitor.device };
+  L.midi = { port: useMidi.getState().port, maps: useMidi.getState().maps };
   return L;
 }
 
@@ -128,6 +132,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         if (c.mute) st.toggleXpMute(s, k);
       }
       syncMonitor();
+      if (L.midi) { useMidi.getState().set({ maps: L.midi.maps }); if (L.midi.port) await openMidi(L.midi.port).catch(() => useMidi.getState().set({ port: L.midi!.port })); }
     }
     if (!defaultsAdded) { await addDefaultChannels(); defaultsAdded = true; needsSave = true; }
 
@@ -178,6 +183,8 @@ export function startAutosave(): () => void {
     if (json === last) return;
     saveLayout(json).then(() => { last = json; }).catch(e => useStore.setState({ error: `Couldn't save layout: ${e}` }));
   };
+  void startMidi();
+  const unsubMidi = useMidi.subscribe((s, prev) => { if (s.maps !== prev.maps || s.port !== prev.port) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
     if (s.sources === prev.sources && s.sinks === prev.sinks && s.xp === prev.xp && s.xpMute === prev.xpMute &&
@@ -185,5 +192,5 @@ export function startAutosave(): () => void {
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });
-  return () => { unsub(); clearTimeout(timer); };
+  return () => { unsub(); unsubMidi(); clearTimeout(timer); };
 }

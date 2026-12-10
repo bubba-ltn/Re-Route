@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AppInfo, Catalog, listApps, listCatalog } from "../engine";
 import { findVbCables } from "../cables";
 import { dbToPct, pctToDb } from "../levels";
+import { describeControl, midiPorts, openMidi, useMidi } from "../midi";
 import { nameVbCable, addDefaultChannels, changeMixDevices, eligibleChannels, newChannel, newMix, setMembers, setMonitor, toggleMixDevice } from "../actions";
 import { Member, useStore } from "../store";
 
@@ -136,7 +137,7 @@ export function CreateMix({ onClose }: { onClose: () => void }) {
 export function OutputDialog({ id, onClose }: { id: number; onClose: () => void }) {
   const node = useStore(s => s.sinks.find(n => n.id === id));
   const st = useStore();
-  const [tab, setTab] = useState<"out" | "mon">("out");
+  const [tab, setTab] = useState<"out" | "mon" | "midi">("out");
   const [cat, setCat] = useState<Catalog | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { listCatalog().then(setCat).catch(e => setErr(String(e))); }, []);
@@ -159,6 +160,7 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
       <div className="tabs">
         <button className={tab === "out" ? "on" : ""} onClick={() => setTab("out")}>Audio output</button>
         <button className={tab === "mon" ? "on" : ""} onClick={() => setTab("mon")}>Monitor{monitored ? " 🎧" : ""}</button>
+        <button className={tab === "midi" ? "on" : ""} onClick={() => setTab("midi")}>Controller</button>
       </div>
       {tab === "out" && (
         <>
@@ -187,7 +189,44 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
           ))}
         </>
       )}
+      {tab === "midi" && <MidiTab uid={node.uid} />}
       <div className="mfoot"><button className="danger" onClick={() => { st.removeSink(id); onClose(); }}>Delete output</button><button className="primary" onClick={onClose}>Close</button></div>
     </Modal>
+  );
+}
+
+/** Map hardware faders/knobs/buttons (MIDI) to an output's volume and mute: pick the device, press Learn, move the control. */
+function MidiTab({ uid }: { uid: string }) {
+  const mi = useMidi();
+  const [ports, setPorts] = useState<string[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const refresh = () => midiPorts().then(setPorts).catch(e => setErr(String(e)));
+  useEffect(() => { refresh(); }, []);
+  const row = (what: "volume" | "mute", label: string) => {
+    const m = mi.maps.find(x => x.side === "sink" && x.uid === uid && x.what === what);
+    const learning = mi.learning?.uid === uid && mi.learning.what === what;
+    return (
+      <div className="midirow">
+        <span>{label}</span>
+        <em>{learning ? "move a control now…" : m ? describeControl(m.control) : "not mapped"}</em>
+        <button disabled={!mi.port} onClick={() => mi.set({ learning: learning ? null : { side: "sink", uid, what } })}>{learning ? "Cancel" : "Learn"}</button>
+        {m && <button onClick={() => mi.set({ maps: mi.maps.filter(x => x !== m) })}>Clear</button>}
+      </div>
+    );
+  };
+  return (
+    <>
+      {err && <div className="merr">{err}</div>}
+      <h4>MIDI device <small>faders, knobs or buttons that send MIDI</small></h4>
+      <select className="midisel" value={mi.port ?? ""} onChange={e => openMidi(e.target.value || null).catch(x => setErr(String(x)))} onFocus={refresh}>
+        <option value="">None</option>
+        {mi.port && !ports.includes(mi.port) && <option value={mi.port}>{mi.port} (not connected)</option>}
+        {ports.map(p => <option key={p} value={p}>{p}</option>)}
+      </select>
+      <h4>This output</h4>
+      {row("volume", "Volume")}
+      {row("mute", "Mute")}
+      <p className="mnote">{mi.last ? `Last message: ${mi.last}` : "Move a control on your device to see it here."}</p>
+    </>
   );
 }

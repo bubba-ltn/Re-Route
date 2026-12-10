@@ -16,6 +16,7 @@ reroute-vst = { path = "../../engine/crates/reroute-vst" }
 reroute-engine = { path = "../../engine/crates/reroute-engine" }
 reroute-wasapi = { path = "../../engine/crates/reroute-wasapi" }
 
+midir = "0.10"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 

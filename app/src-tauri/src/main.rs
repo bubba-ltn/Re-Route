@@ -298,6 +298,49 @@ fn rename_endpoint(id: String, name: String) -> Result<String, String> {
     reroute_wasapi::set_endpoint_name(&id, &name)
 }
 
+// ---- MIDI input (hardware faders / knobs / buttons) ----------------------------------------------
+
+#[derive(Default)]
+struct MidiState { conn: Mutex<Option<midir::MidiInputConnection<()>>> }
+
+#[derive(Serialize, Clone)]
+struct MidiEvent { port: String, kind: &'static str, ch: u8, num: u8, value: u8 }
+
+/// Turn a raw MIDI message into a simple event: control change ("cc"), pitch bend ("pb", used by motorised faders) or note ("note", value 0 = released).
+fn parse_midi(port: &str, m: &[u8]) -> Option<MidiEvent> {
+    let (status, d1, d2) = (*m.first()?, m.get(1).copied().unwrap_or(0), m.get(2).copied().unwrap_or(0));
+    let ch = status & 0x0F;
+    let (kind, num, value) = match status & 0xF0 {
+        0xB0 => ("cc", d1, d2),
+        0xE0 => ("pb", 0, d2), // most significant 7 bits of the 14-bit position
+        0x90 => ("note", d1, d2),
+        0x80 => ("note", d1, 0),
+        _ => return None,
+    };
+    Some(MidiEvent { port: port.to_string(), kind, ch, num, value })
+}
+
+#[tauri::command]
+fn midi_ports() -> Result<Vec<String>, String> {
+    let input = midir::MidiInput::new("Re-Route").map_err(|e| e.to_string())?;
+    Ok(input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect())
+}
+
+/// Listen to one MIDI input (or stop with None). Each message is sent to the UI as a "midi" event.
+#[tauri::command]
+fn midi_open(name: Option<String>, app: AppHandle, state: State<MidiState>) -> Result<(), String> {
+    *state.conn.lock().unwrap() = None; // closes the previous connection
+    let Some(name) = name else { return Ok(()) };
+    let input = midir::MidiInput::new("Re-Route").map_err(|e| e.to_string())?;
+    let port = input.ports().into_iter().find(|p| input.port_name(p).is_ok_and(|n| n == name)).ok_or("that MIDI device isn't connected")?;
+    let pname = name.clone();
+    let conn = input.connect(&port, "re-route-in", move |_, msg, _| {
+        if let Some(ev) = parse_midi(&pname, msg) { let _ = app.emit("midi", ev); }
+    }, ()).map_err(|e| e.to_string())?;
+    *state.conn.lock().unwrap() = Some(conn);
+    Ok(())
+}
+
 #[tauri::command]
 fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
     state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_sink(id);
@@ -405,6 +448,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(EngineState::default())
+        .manage(MidiState::default())
         .setup(|app| {
             // Closing the window hides it to the tray; audio keeps running. "Quit" in the tray menu exits.
             let show = MenuItem::with_id(app, "show", "Show Re-Route", true, None::<&str>)?;
@@ -436,7 +480,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }
