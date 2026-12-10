@@ -1,12 +1,37 @@
 import { useState } from "react";
-import { addFx, inTauri, listPlugins, openFxEditor, PluginInfo, removeFx, setFxBypass } from "../engine";
-import { useStore } from "../store";
+import { addFx, inTauri, listPlugins, openFxEditor, PluginInfo, removeFx, setFxBypass, setFxParam } from "../engine";
+import { addBuiltin, addVoiceChain, BUILTIN_FX } from "../actions";
+import { FxSlot, useStore } from "../store";
 
-/** Insert chain for one source or output: plugin slots (bypass / edit / remove) and an add menu. */
+const fmt = (v: number, unit: string) => `${Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10}${unit === "%" || unit === ":1" ? "" : " "}${unit}`;
+
+/** The settings of one built-in effect: a slider per setting, changing live. */
+function Settings({ k, slot }: { k: string; slot: FxSlot }) {
+  const params = slot.builtin?.params ?? [];
+  const set = (key: string, value: number) => {
+    const next = params.map(p => (p.key === key ? { ...p, value } : p));
+    useStore.getState().updateFxSlot(k, slot.id, { builtin: { kind: slot.builtin!.kind, params: next } });
+    setFxParam(slot.id, key, value).catch(e => useStore.setState({ error: String(e) }));
+  };
+  return (
+    <div className="fxparams">
+      {params.map(p => (
+        <label key={p.key}>
+          <span>{p.label}</span>
+          <input type="range" min={p.min} max={p.max} step={p.max - p.min > 100 ? 1 : 0.1} value={p.value} onChange={e => set(p.key, +e.target.value)} />
+          <em>{fmt(p.value, p.unit)}</em>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** Insert chain for one source or output: built-in effects and VST3 plugins (bypass / settings / remove) and an add menu. */
 export function FxPanel({ side, index }: { side: "source" | "sink"; index: number }) {
   const k = `${side}:${index}`;
   const slots = useStore(s => s.fx[k]) ?? [];
   const [menu, setMenu] = useState<PluginInfo[] | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
   if (!inTauri) return null;
   const fail = (e: unknown) => useStore.setState({ error: String(e) });
 
@@ -21,22 +46,28 @@ export function FxPanel({ side, index }: { side: "source" | "sink"; index: numbe
       useStore.getState().addFxSlot(k, { id: fx.id, name: fx.name, bypass: false });
     } catch (e) { fail(e); }
   };
+  const addBuiltinSlot = (kind: string) => { setMenu(null); addBuiltin(side, index, kind).then(i => setOpen(i.id)).catch(fail); };
 
   return (
     <div className="fx">
       {slots.map(f => (
-        <div key={f.id} className={f.bypass ? "slot off" : "slot"}>
-          <button title={f.bypass ? "Enable" : "Bypass"} onClick={() => {
-            useStore.getState().updateFxSlot(k, f.id, { bypass: !f.bypass });
-            setFxBypass(f.id, !f.bypass).catch(fail);
-          }}>⏻</button>
-          <span className="fxname" title={f.name} onClick={() => openFxEditor(f.id).catch(fail)}>{f.name}</span>
-          <button title="Remove" onClick={() => { removeFx(f.id).then(() => useStore.getState().removeFxSlot(k, f.id)).catch(fail); }}>×</button>
+        <div key={f.id} className="slotwrap">
+          <div className={f.bypass ? "slot off" : "slot"}>
+            <button title={f.bypass ? "Enable" : "Bypass"} onClick={() => {
+              useStore.getState().updateFxSlot(k, f.id, { bypass: !f.bypass });
+              setFxBypass(f.id, !f.bypass).catch(fail);
+            }}>⏻</button>
+            <span className="fxname" title={f.builtin ? "Show settings" : f.name} onClick={() => (f.builtin ? setOpen(open === f.id ? null : f.id) : openFxEditor(f.id).catch(fail))}>{f.name}</span>
+            <button title="Remove" onClick={() => { removeFx(f.id).then(() => useStore.getState().removeFxSlot(k, f.id)).catch(fail); }}>×</button>
+          </div>
+          {f.builtin && open === f.id && <Settings k={k} slot={f} />}
         </div>
       ))}
       <button className="addfx" onClick={toggleMenu}>+ FX</button>
       {menu && (
         <div className="menu fxmenu">
+          <button onClick={() => { setMenu(null); addVoiceChain(side, index).catch(fail); }}>🎙 Voice chain<small> noise suppression, gate, EQ, compressor, limiter</small></button>
+          {BUILTIN_FX.map(b => <button key={b.kind} onClick={() => addBuiltinSlot(b.kind)}>{b.name}<small> built-in</small></button>)}
           {menu.length === 0 && <div className="empty">No VST3 effects found in Common Files\VST3.</div>}
           {menu.map(p => <button key={p.path + p.cid} onClick={() => add(p)}>{p.name}<small> {p.vendor}</small></button>)}
           <button onClick={() => listPlugins(true).then(setMenu).catch(fail)}>↻ Rescan</button>

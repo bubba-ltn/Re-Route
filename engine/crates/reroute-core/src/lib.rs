@@ -4,6 +4,7 @@
 //! all state is preallocated at construction and edits arrive through a
 //! lock-free command queue.
 
+pub mod dsp;
 mod meters;
 mod mixer;
 mod routing;

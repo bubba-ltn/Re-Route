@@ -23,7 +23,11 @@ export interface Node {
   /** Mixes: ids of chosen devices that aren't present right now (kept so they come back when plugged in). */
   missing?: string[];
 }
-export interface FxSlot { id: number; name: string; bypass: boolean }
+export interface FxSlot {
+  id: number; name: string; bypass: boolean;
+  /** Built-in effects carry their kind and live settings (VST plugins keep theirs inside the plugin). */
+  builtin?: { kind: string; params: { key: string; label: string; min: number; max: number; value: number; unit: string }[] };
+}
 
 export const key = (s: number, k: number) => `${s}:${k}`;
 const MUTE_DB = -90;

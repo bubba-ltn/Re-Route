@@ -52,6 +52,11 @@ export interface FxInfo { id: number; name: string }
 const call = async <T,>(cmd: string, args?: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
 export const listPlugins = (rescan = false) => call<PluginInfo[]>("list_plugins", { rescan });
 export const addFx = (side: "source" | "sink", index: number, p: PluginInfo) => call<FxInfo>("add_fx", { side, index, path: p.path, cid: p.cid });
+export interface FxParam { key: string; label: string; min: number; max: number; value: number; unit: string }
+export interface BuiltinFxInfo { id: number; name: string; kind: string; params: FxParam[] }
+/** Add a built-in effect (denoise, gate, eq, compressor, limiter), optionally with saved settings. */
+export const addBuiltinFx = (side: "source" | "sink", index: number, kind: string, settings?: Record<string, number>) => call<BuiltinFxInfo>("add_builtin_fx", { side, index, kind, settings: settings ?? null });
+export const setFxParam = (id: number, key: string, value: number) => call<void>("set_fx_param", { id, key, value });
 export const removeFx = (id: number) => call<void>("remove_fx", { id });
 export const setFxBypass = (id: number, bypass: boolean) => call<void>("set_fx_bypass", { id, bypass });
 export const openFxEditor = (id: number) => call<void>("open_fx_editor", { id });

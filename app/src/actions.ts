@@ -1,9 +1,36 @@
-import { renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setMixDevice, setMixDevices } from "./engine";
+import { addBuiltinFx, renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setFxBypass, setMixDevice, setMixDevices } from "./engine";
 import { Device, Member, Node, useStore, uuid } from "./store";
 import { windowsName } from "./cables";
 import { pctToDb } from "./levels";
 
 export const DEFAULT_CHANNEL_PCT = 80;
+
+/** Built-in effects, in the order a voice chain wants them. */
+export const BUILTIN_FX = [
+  { kind: "denoise", name: "Noise suppression" },
+  { kind: "gate", name: "Noise gate" },
+  { kind: "eq", name: "EQ" },
+  { kind: "compressor", name: "Compressor" },
+  { kind: "limiter", name: "Limiter" },
+];
+
+/** Add a built-in effect to a channel's or output's chain. `settings` and `bypass` restore a saved one. */
+export async function addBuiltin(side: "source" | "sink", index: number, kind: string, settings?: Record<string, number>, bypass = false) {
+  const info = await addBuiltinFx(side, index, kind, settings);
+  const k = `${side}:${index}`;
+  useStore.getState().addFxSlot(k, { id: info.id, name: info.name, bypass: false, builtin: { kind, params: info.params } });
+  if (bypass) { useStore.getState().updateFxSlot(k, info.id, { bypass: true }); await setFxBypass(info.id, true); }
+  return info;
+}
+
+/** One click: noise suppression, gate, a little EQ, compressor and limiter, tuned for a microphone. */
+export async function addVoiceChain(side: "source" | "sink", index: number) {
+  await addBuiltin(side, index, "denoise");
+  await addBuiltin(side, index, "gate", { threshold: -45 });
+  await addBuiltin(side, index, "eq", { low: -3, high: 2 });
+  await addBuiltin(side, index, "compressor");
+  await addBuiltin(side, index, "limiter");
+}
 
 export const DEFAULT_CHANNELS = ["System", "Browser", "Stream", "Music", "Game", "AUX"];
 

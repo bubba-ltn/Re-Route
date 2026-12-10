@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use reroute_core::dsp::{self, Kind as FxKind, Params as FxParams};
 use reroute_core::{SinkId, SourceId};
 use reroute_engine::{Command as EngineCommand, Engine, FxId, Side, SinkSpec, SourceSpec};
 use reroute_vst::{Editor, EditorTarget, PluginInfo, VstEffect};
@@ -51,6 +52,16 @@ struct PluginDto { name: String, vendor: String, category: String, path: String,
 #[derive(Serialize)]
 struct FxDto { id: u32, name: String }
 
+#[derive(Serialize)]
+struct ParamDto { key: String, label: String, min: f32, max: f32, value: f32, unit: String }
+
+#[derive(Serialize)]
+struct BuiltinFxDto { id: u32, name: String, kind: String, params: Vec<ParamDto> }
+
+fn param_dtos(p: &FxParams) -> Vec<ParamDto> {
+    p.specs.iter().enumerate().map(|(i, s)| ParamDto { key: s.key.into(), label: s.label.into(), min: s.min, max: s.max, value: p.get(i), unit: s.unit.into() }).collect()
+}
+
 /// COM objects must stay on the UI thread. Sync Tauri commands run there, so state that holds
 /// plugin objects is only ever touched from commands; this wrapper just satisfies Send/Sync.
 struct UiThread<T>(T);
@@ -65,6 +76,8 @@ struct EngineState {
     /// "kind:key" -> input id.
     inputs: Mutex<HashMap<String, u32>>,
     fx: Mutex<Option<UiThread<HashMap<u32, FxRecord>>>>,
+    /// Settings handles of the built-in effects, by effect id.
+    builtin: Mutex<HashMap<u32, Arc<FxParams>>>,
     engine: Mutex<Option<Arc<Engine>>>,
 }
 
@@ -168,9 +181,32 @@ fn add_fx(side: String, index: usize, path: String, cid: String, state: State<En
     Ok(FxDto { id: id.0, name })
 }
 
+/// Add a built-in effect (noise suppression, gate, EQ, compressor, limiter) to the end of a chain, with optional saved settings.
+#[tauri::command]
+fn add_builtin_fx(side: String, index: usize, kind: String, settings: Option<HashMap<String, f32>>, state: State<EngineState>) -> Result<BuiltinFxDto, String> {
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    let k = FxKind::parse(&kind).ok_or("unknown effect")?;
+    let (fx, params) = dsp::create(k);
+    for (key, v) in settings.unwrap_or_default() { params.set_key(&key, v); }
+    let side = if side == "sink" { Side::Sink } else { Side::Source };
+    let id = engine.add_fx(side, index, fx)?;
+    let dto = BuiltinFxDto { id: id.0, name: k.name().into(), kind: kind.clone(), params: param_dtos(&params) };
+    state.builtin.lock().unwrap().insert(id.0, params);
+    Ok(dto)
+}
+
+/// Change one setting of a built-in effect while it runs.
+#[tauri::command]
+fn set_fx_param(id: u32, key: String, value: f32, state: State<EngineState>) -> Result<(), String> {
+    let map = state.builtin.lock().unwrap();
+    let p = map.get(&id).ok_or("not a built-in effect")?;
+    if p.set_key(&key, value) { Ok(()) } else { Err(format!("no setting {key}")) }
+}
+
 #[tauri::command]
 fn remove_fx(id: u32, state: State<EngineState>) -> Result<(), String> {
     let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    state.builtin.lock().unwrap().remove(&id);
     // Close the editor first, then tear the plugin down, all on this (UI) thread.
     let rec = state.fx.lock().unwrap().as_mut().and_then(|m| m.0.remove(&id));
     drop(rec);
@@ -569,7 +605,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

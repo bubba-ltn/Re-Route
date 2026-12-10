@@ -1,5 +1,5 @@
 import { Catalog, inTauri, loadLayout, saveLayout } from "./engine";
-import { addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
+import { addBuiltin, addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
 import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
 import { MidiMap, openMidi, startMidi, useMidi } from "./midi";
@@ -11,6 +11,8 @@ import { Hotkey, startHotkeys, useHotkeys } from "./hotkeys";
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
 interface SavedChannelRef { type: "channel"; uid: string }
+/** A built-in effect in a chain, with its settings (VST3 plugins aren't saved). */
+interface SavedFx { kind: string; bypass: boolean; settings: Record<string, number> }
 interface Layout {
   v: 3;
   /** Default channels are added once (first run); this stops them coming back after you delete one. */
@@ -19,8 +21,8 @@ interface Layout {
   driverBound?: boolean;
   /** VB-Audio cables have been attached once (one output per cable). */
   vbBound?: boolean;
-  channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean }[];
-  mixes: { uid: string; name: string; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null; gain: number; mute: boolean }[];
+  channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean; fx?: SavedFx[] }[];
+  mixes: { uid: string; name: string; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null; gain: number; mute: boolean; fx?: SavedFx[] }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
   /** Which output is monitored, and on which device. */
   monitor?: { target: string | null; device: { id: string; name: string } | null };
@@ -34,17 +36,20 @@ interface Layout {
 
 const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+const savedFx = (k: string): SavedFx[] =>
+  (useStore.getState().fx[k] ?? []).flatMap(f => (f.builtin ? [{ kind: f.builtin.kind, bypass: f.bypass, settings: Object.fromEntries(f.builtin.params.map(p => [p.key, p.value])) }] : []));
+
 function snapshot(defaultsAdded: boolean): Layout {
   const st = useStore.getState();
   const L: Layout = { v: 3, defaultsAdded, driverBound, vbBound, channels: [], mixes: [], cables: [] };
   const chUid = new Map<number, string>(), mixUid = new Map<number, string>();
   for (const n of st.sources) {
     const members = (n.members ?? []).map(m => (m.type === "input" ? { type: "input" as const, kind: m.kind, key: m.key, name: m.name } : { type: "channel" as const, uid: m.uid }));
-    L.channels.push({ uid: n.uid, name: n.name, members, gain: st.srcGain[n.id] ?? 0, mute: !!st.srcMute[n.id] });
+    L.channels.push({ uid: n.uid, name: n.name, members, gain: st.srcGain[n.id] ?? 0, mute: !!st.srcMute[n.id], fx: savedFx(`source:${n.id}`) });
     chUid.set(n.id, n.uid);
   }
   for (const n of st.sinks) {
-    L.mixes.push({ uid: n.uid, name: n.name, devices: n.devices ?? [], gain: st.sinkGain[n.id] ?? 0, mute: !!st.sinkMute[n.id] });
+    L.mixes.push({ uid: n.uid, name: n.name, devices: n.devices ?? [], gain: st.sinkGain[n.id] ?? 0, mute: !!st.sinkMute[n.id], fx: savedFx(`sink:${n.id}`) });
     mixUid.set(n.id, n.uid);
   }
   for (const [kk, db] of Object.entries(st.xp)) {
@@ -116,6 +121,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         byUid.set(c.uid, n.id);
         st.setSrcGain(n.id, c.gain); // always: a saved 0 dB (100%) must override the 80% default
         if (c.mute) st.setSrcMute(n.id, true);
+        for (const f of c.fx ?? []) await addBuiltin("source", n.id, f.kind, f.settings, f.bypass).catch(e => useStore.setState({ error: String(e) }));
       }
       // 2. now wire up members (inputs, nested channels)
       for (const c of L.channels) {
@@ -130,6 +136,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         mixByUid.set(m.uid, n.id);
         st.setSinkGain(n.id, m.gain); // always: a saved 0 dB (100%) must override the 80% default
         if (m.mute) st.setSinkMute(n.id, true);
+        for (const f of m.fx ?? []) await addBuiltin("sink", n.id, f.kind, f.settings, f.bypass).catch(e => useStore.setState({ error: String(e) }));
       }
       // 3b. the monitor (headphones) output, if its device is present
       if (L.monitor?.target && L.monitor.device && ren.has(L.monitor.device.id)) await setMonitor(L.monitor.target, L.monitor.device).catch(() => {});
@@ -205,7 +212,7 @@ export function startAutosave(): () => void {
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
     if (s.sources === prev.sources && s.sinks === prev.sinks && s.xp === prev.xp && s.xpMute === prev.xpMute &&
-        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute && s.monitor.target === prev.monitor.target && s.monitor.device === prev.monitor.device) return;
+        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute && s.fx === prev.fx && s.monitor.target === prev.monitor.target && s.monitor.device === prev.monitor.device) return;
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });
