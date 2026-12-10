@@ -46,6 +46,7 @@ const onlyName = svg => !!svg && (svg.match(/<text/g) || []).length === name.spl
 results["key image shows just the name"] = !!key && key.includes(name.split(" ")[0]) && onlyName(key);
 const stripOf = () => { const m = [...got].reverse().find(g => g.event === "setFeedback" && g.context === "DIAL1" && g.payload.canvas); return m ? Buffer.from(m.payload.canvas.split(",")[1], "base64").toString() : ""; };
 results["dial strip shows the name on the normal (dark) background"] = stripOf().includes(name.split(" ")[0]) && stripOf().includes('fill="#1b1d23"') && !stripOf().includes("#b91c1c");
+results["dial strip shows 50% above the name"] = (() => { const v = stripOf(); const i = v.indexOf(">50%<"), j = v.indexOf(name.split(" ")[0]); return i > 0 && j > i; })();
 results["volume-up key shows just the name"] = onlyName(svgOf("UP1"));
 
 send({ event: "keyDown", action: "com.reroute.streamdeck.volume", context: "KEY1", ...base, payload: { ...base.payload, controller: "Keypad" } });

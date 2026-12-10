@@ -35,7 +35,7 @@ class Volume extends Base {
   async render(a, s) {
     const item = rr.find(s), name = item?.name ?? (rr.connected ? "Choose…" : "Re-Route off");
     // Stream Deck + dial: the whole touch-strip section is one picture (name, live meter, red when muted).
-    if (a.isDial()) return a.setFeedback({ canvas: stripImage({ name, mute: !!item?.mute, level: item ? rr.level(s, item) : 0 }) });
+    if (a.isDial()) return a.setFeedback({ canvas: stripImage({ name, volume: item?.volume, mute: !!item?.mute, level: item ? rr.level(s, item) : 0 }) });
     return a.setImage(nameImage(name));
   }
   async onKeyDown(ev) { await this.toggle(ev); }
