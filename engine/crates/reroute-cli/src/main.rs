@@ -107,6 +107,21 @@ fn main() {
             std::thread::sleep(Duration::from_secs(secs));
         }
         // listen <recording device> <secs> [freq=440]: record and check for a clean tone. Exit 0 = clean tone heard.
+        // volume <render|capture> <device name or id> [percent] [mute|unmute]: read or set a device's Windows volume
+        Some("volume") if args.len() >= 3 => {
+            let flow = if args[1].eq_ignore_ascii_case("capture") { Flow::Capture } else { Flow::Render };
+            let d = find(&devs, flow, &args[2]);
+            for a in &args[3..] {
+                let r = match a.as_str() {
+                    "mute" => reroute_wasapi::set_endpoint_mute(&d.id, true),
+                    "unmute" => reroute_wasapi::set_endpoint_mute(&d.id, false),
+                    p => reroute_wasapi::set_endpoint_volume(&d.id, p.parse::<f32>().unwrap_or(100.0) / 100.0),
+                };
+                if let Err(e) = r { eprintln!("failed: {e}"); std::process::exit(1) }
+            }
+            let (v, m) = reroute_wasapi::get_endpoint_volume(&d.id).unwrap_or((0.0, false));
+            println!("{}: volume {:.0}%{}", d.name, v * 100.0, if m { ", muted" } else { "" });
+        }
         // rename <render|capture> <device name or id> <new name>: rename an endpoint in Windows (run as administrator)
         Some("rename") if args.len() >= 4 => {
             let flow = if args[1].eq_ignore_ascii_case("capture") { Flow::Capture } else { Flow::Render };

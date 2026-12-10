@@ -55,3 +55,34 @@ pub fn list_devices() -> Result<Vec<Device>, String> {
         Ok(out)
     }
 }
+
+// ---- Windows endpoint volume/mute (what Sound settings and hardware panels like PCPanel change) ----
+
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+
+fn endpoint_volume(id: &str) -> Result<IAudioEndpointVolume, String> {
+    let e = |e: windows::core::Error| e.to_string();
+    let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let enumr: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(e)?;
+        let dev = enumr.GetDevice(PCWSTR(wide.as_ptr())).map_err(e)?;
+        dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).map_err(e)
+    }
+}
+
+/// A device's Windows volume (0.0-1.0) and mute state.
+pub fn get_endpoint_volume(id: &str) -> Result<(f32, bool), String> {
+    let v = endpoint_volume(id)?;
+    unsafe { Ok((v.GetMasterVolumeLevelScalar().map_err(|e| e.to_string())?, v.GetMute().map_err(|e| e.to_string())?.as_bool())) }
+}
+
+pub fn set_endpoint_volume(id: &str, scalar: f32) -> Result<(), String> {
+    let v = endpoint_volume(id)?;
+    unsafe { v.SetMasterVolumeLevelScalar(scalar.clamp(0.0, 1.0), std::ptr::null()).map_err(|e| e.to_string()) }
+}
+
+pub fn set_endpoint_mute(id: &str, mute: bool) -> Result<(), String> {
+    let v = endpoint_volume(id)?;
+    unsafe { v.SetMute(mute, std::ptr::null()).map_err(|e| e.to_string()) }
+}

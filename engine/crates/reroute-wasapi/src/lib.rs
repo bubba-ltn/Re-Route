@@ -14,7 +14,7 @@ pub struct Device {
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::{list_devices, set_endpoint_name};
+pub use win::{get_endpoint_volume, list_devices, set_endpoint_mute, set_endpoint_name, set_endpoint_volume};
 
 #[cfg(not(windows))]
 pub fn list_devices() -> Result<Vec<Device>, String> { Err("Windows only".into()) }

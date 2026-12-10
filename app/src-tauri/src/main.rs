@@ -367,6 +367,48 @@ fn autostart_set(enabled: bool, app: AppHandle) -> Result<(), String> {
     (if enabled { l.enable() } else { l.disable() }).map_err(|e| e.to_string())
 }
 
+// ---- Windows device volume link (hardware panels like PCPanel change a device's Windows volume/mute) ----
+
+#[derive(Default)]
+struct EndpointWatch { ids: Mutex<Vec<String>>, epoch: std::sync::atomic::AtomicU32 }
+
+#[derive(Serialize, Clone)]
+struct EndpointEvent { id: String, volume: f32, mute: bool }
+
+/// Watch these devices' Windows volume and mute. Changes (and the first reading) are sent to the UI as "endpoint-volume" events.
+#[tauri::command]
+fn watch_endpoints(ids: Vec<String>, state: State<EndpointWatch>) {
+    *state.ids.lock().unwrap() = ids;
+    state.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // makes the watcher report every device's current state again
+}
+
+#[tauri::command]
+fn set_endpoint_volume(id: String, volume: f32, mute: bool) -> Result<(), String> {
+    reroute_wasapi::set_endpoint_volume(&id, volume)?;
+    reroute_wasapi::set_endpoint_mute(&id, mute)
+}
+
+fn start_endpoint_watch(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last: HashMap<String, (f32, bool)> = HashMap::new();
+        let mut epoch = 0;
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let watch = app.state::<EndpointWatch>();
+            let now = watch.epoch.load(std::sync::atomic::Ordering::SeqCst);
+            if now != epoch { epoch = now; last.clear(); }
+            let ids = watch.ids.lock().unwrap().clone();
+            last.retain(|k, _| ids.contains(k));
+            for id in ids {
+                let Ok((v, m)) = reroute_wasapi::get_endpoint_volume(&id) else { continue };
+                if last.get(&id).is_some_and(|&(lv, lm)| (lv - v).abs() < 0.004 && lm == m) { continue; }
+                last.insert(id.clone(), (v, m));
+                let _ = app.emit("endpoint-volume", EndpointEvent { id, volume: v, mute: m });
+            }
+        }
+    });
+}
+
 #[tauri::command]
 fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
     state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_sink(id);
@@ -480,8 +522,10 @@ fn main() {
         .manage(EngineState::default())
         .manage(MidiState::default())
         .manage(api::ApiState::default())
+        .manage(EndpointWatch::default())
         .setup(|app| {
             api::start(app.handle().clone());
+            start_endpoint_watch(app.handle().clone());
             // First run: start with Windows by default (the Settings button turns it off; the choice is remembered).
             if let Ok(dir) = app.path().app_data_dir() {
                 let marker = dir.join("startup-initialised");
@@ -524,7 +568,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

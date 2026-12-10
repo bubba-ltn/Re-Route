@@ -48,3 +48,10 @@ ws.onmessage = e => console.log(JSON.parse(e.data));
 
 ## Not included (yet)
 Live level meters, creating/deleting outputs and channels, effects, and changing which devices an output plays to.
+
+## Hardware panels that control Windows device volume (PCPanel and similar)
+Re-Route links each output that plays into a VB-Audio virtual cable to that cable's **playback device** in Windows. Moving a panel
+knob mapped to "Device volume" (or a mute button mapped to "Mute device") on e.g. `Personal Mix | Re-Route` moves that output's volume
+and mute in Re-Route, and changing the output in Re-Route (app, Stream Deck, MIDI, API) moves the Windows volume, so both agree.
+Only the playback side is linked: it doesn't scale the audio passing through the cable, so nothing is attenuated twice. (The
+recording side, e.g. the microphone entry apps record from, does scale the audio and is left alone.)

@@ -4,6 +4,7 @@ import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
 import { MidiMap, openMidi, startMidi, useMidi } from "./midi";
 import { startApi } from "./api";
+import { startWinLink } from "./winlink";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
@@ -186,6 +187,7 @@ export function startAutosave(): () => void {
   };
   void startMidi();
   void startApi();
+  void startWinLink();
   const unsubMidi = useMidi.subscribe((s, prev) => { if (s.maps !== prev.maps || s.port !== prev.port) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
