@@ -7,6 +7,7 @@ import { startApi } from "./api";
 import { startWinLink } from "./winlink";
 import { Scene, useScenes } from "./scenes";
 import { Hotkey, startHotkeys, useHotkeys } from "./hotkeys";
+import { AppPolicy, startAppWatch, useAppWatch } from "./appwatch";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
@@ -32,6 +33,8 @@ interface Layout {
   scenes?: Scene[];
   /** Global keyboard shortcuts (work when Re-Route is in the tray). */
   hotkeys?: Hotkey[];
+  /** What to do with new apps that start playing, and the ones you chose to ignore. */
+  apps?: { policy: AppPolicy; ignored: string[] };
 }
 
 const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -61,6 +64,7 @@ function snapshot(defaultsAdded: boolean): Layout {
   L.midi = { port: useMidi.getState().port, maps: useMidi.getState().maps };
   L.scenes = useScenes.getState().scenes;
   L.hotkeys = useHotkeys.getState().hotkeys;
+  L.apps = { policy: useAppWatch.getState().policy, ignored: useAppWatch.getState().ignored };
   return L;
 }
 
@@ -151,6 +155,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       syncMonitor();
       if (L.scenes) useScenes.getState().set({ scenes: L.scenes });
       if (L.hotkeys) useHotkeys.getState().set({ hotkeys: L.hotkeys });
+      if (L.apps) useAppWatch.getState().set({ policy: L.apps.policy, ignored: L.apps.ignored });
       if (L.midi) { useMidi.getState().set({ maps: L.midi.maps }); if (L.midi.port) await openMidi(L.midi.port).catch(() => useMidi.getState().set({ port: L.midi!.port })); }
     }
     if (!defaultsAdded) { await addDefaultChannels(); defaultsAdded = true; needsSave = true; }
@@ -206,8 +211,10 @@ export function startAutosave(): () => void {
   void startApi();
   void startWinLink();
   void startHotkeys();
+  startAppWatch();
   const unsubScenes = useScenes.subscribe((s, prev) => { if (s.scenes !== prev.scenes) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubHotkeys = useHotkeys.subscribe((s, prev) => { if (s.hotkeys !== prev.hotkeys) { clearTimeout(timer); timer = setTimeout(write, 500); } });
+  const unsubApps = useAppWatch.subscribe((s, prev) => { if (s.policy !== prev.policy || s.ignored !== prev.ignored) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubMidi = useMidi.subscribe((s, prev) => { if (s.maps !== prev.maps || s.port !== prev.port) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
@@ -216,5 +223,5 @@ export function startAutosave(): () => void {
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });
-  return () => { unsub(); unsubMidi(); unsubScenes(); unsubHotkeys(); clearTimeout(timer); };
+  return () => { unsub(); unsubMidi(); unsubScenes(); unsubHotkeys(); unsubApps(); clearTimeout(timer); };
 }

@@ -183,3 +183,5 @@ main { background: #1a1b1f; }
 .fxparams { display: grid; gap: 4px; padding: 6px 8px; margin: 2px 0 6px; background: #1b1c21; border-radius: 6px; min-width: 240px; }
 .fxparams label { display: grid; grid-template-columns: 92px 1fr 62px; gap: 8px; align-items: center; font-size: 12px; color: #9ca3af; }
 .fxparams em { font-style: normal; color: #e5e7eb; text-align: right; font-size: 11px; }
+.newapp { display: flex; gap: 8px; align-items: center; padding: 6px 16px; background: #1e2a3a; border-bottom: 1px solid #2f4560; font-size: 13px; color: #cbd5e1; }
+.newapp select { background: #14151a; border: 1px solid #3b4254; color: #e5e7eb; border-radius: 4px; padding: 3px 6px; }

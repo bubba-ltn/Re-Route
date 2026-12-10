@@ -7,6 +7,7 @@ import { startMockMeters, useStore } from "./store";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { DriverBanner } from "./components/DriverBanner";
 import { SceneBar } from "./components/SceneBar";
+import { NewAppBar } from "./components/NewAppBar";
 import { SettingsDialog } from "./components/Settings";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { restoreLayout, startAutosave } from "./persist";
@@ -68,6 +69,7 @@ function App() {
         {error && <span className="error" onClick={clearError} title="Click to dismiss">⚠ {error}</span>}
         <span className="badge">{inTauri ? `live engine · v${version}` : "demo (mock meters)"}</span>
       </header>
+      <NewAppBar />
       <main>{view === "cables" ? <Canvas /> : <Matrix />}</main>
       {view === "cables" && <Strips />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
@@ -77,4 +79,4 @@ function App() {
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
 
 // Test hook: lets automated checks drive the app (enabled with localStorage "reroute-debug").
-if (localStorage.getItem("reroute-debug")) Promise.all([import("./actions"), import("./hotkeys"), import("./scenes")]).then(([a, h, s]) => { (window as any).__reroute = { useStore, ...a, useHotkeys: h.useHotkeys, useScenes: s.useScenes, runAction: h.runAction }; });
+if (localStorage.getItem("reroute-debug")) Promise.all([import("./actions"), import("./hotkeys"), import("./scenes"), import("./appwatch")]).then(([a, h, s, w]) => { (window as any).__reroute = { useStore, ...a, useHotkeys: h.useHotkeys, useScenes: s.useScenes, runAction: h.runAction, useAppWatch: w.useAppWatch, scanApps: w.scanApps, addAppToChannel: w.addAppToChannel }; });
