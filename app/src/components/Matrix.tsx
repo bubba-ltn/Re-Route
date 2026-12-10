@@ -32,9 +32,9 @@ function PctSlider({ db, onDb }: { db: number; onDb: (db: number) => void }) {
   );
 }
 
-function Level({ v }: { v: number }) {
+function Level({ v, muted }: { v: number; muted?: boolean }) {
   const db = v <= 0 ? -60 : Math.max(-60, 20 * Math.log10(v));
-  return <div className="lvl"><div style={{ width: `${((db + 60) / 60) * 100}%`, background: db > -3 ? "#ef4444" : db > -12 ? "#eab308" : "#22c55e" }} /></div>;
+  return <div className="lvl"><div style={{ width: `${((db + 60) / 60) * 100}%`, background: muted ? "#6b7280" : db > -3 ? "#ef4444" : db > -12 ? "#eab308" : "#22c55e" }} /></div>;
 }
 
 export function Matrix() {
@@ -61,7 +61,7 @@ export function Matrix() {
             </div>
             <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `sink:${k.id}` ? null : `sink:${k.id}`)}>〰</button>
             <button className="icon x" title="Remove output" onClick={() => s.removeSink(k.id)}>×</button>
-            <Level v={s.sinkMeter[k.id] ?? 0} />
+            <Level v={s.sinkMeter[k.id] ?? 0} muted={!!s.sinkMute[k.id]} />
             {fxOpen === `sink:${k.id}` && <div className="pop"><FxPanel side="sink" index={k.id} /></div>}
           </div>
         ))}
@@ -96,7 +96,7 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
         <PctSlider db={s.srcGain[src.id] ?? 0} onDb={d => s.setSrcGain(src.id, d)} />
         <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `source:${src.id}` ? null : `source:${src.id}`)}>〰</button>
         <button className="icon x" title="Remove channel" onClick={() => s.removeSource(src.id)}>×</button>
-        <Level v={s.srcMeter[src.id] ?? 0} />
+        <Level v={s.srcMeter[src.id] ?? 0} muted={!!s.srcMute[src.id]} />
         {fxOpen === `source:${src.id}` && <div className="pop"><FxPanel side="source" index={src.id} /></div>}
       </div>
       {s.sinks.map(k => {

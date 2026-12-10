@@ -1,6 +1,6 @@
 import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 import { RerouteClient } from "./reroute.js";
-import { nameImage } from "./image.js";
+import { nameImage, stripImage } from "./image.js";
 
 const rr = new RerouteClient();
 const kindOf = s => (s?.kind === "channel" ? "Channel" : "Output");
@@ -9,12 +9,17 @@ const target = (s, item) => ({ uid: item?.uid ?? s?.ref });
 
 /** Common behaviour: every action re-draws when Re-Route's state or levels change. */
 class Base extends SingletonAction {
-  constructor() { super(); rr.on("state", () => this.draw()); rr.on("connection", () => this.draw()); }
+  constructor() { super(); rr.on("state", () => this.draw()); rr.on("connection", () => this.draw()); rr.on("meters", () => this.drawMeters()); }
   cfg = new Map(); // settings per button, kept here so redraws never wait on Stream Deck
   async onWillAppear(ev) { this.cfg.set(ev.action.id, ev.payload.settings); await this.render(ev.action, ev.payload.settings); }
   async onWillDisappear(ev) { this.cfg.delete(ev.action.id); }
   async onDidReceiveSettings(ev) { this.cfg.set(ev.action.id, ev.payload.settings); await this.render(ev.action, ev.payload.settings); }
   async onPropertyInspectorDidAppear() { await sendLists(); }
+  /** Levels move constantly: redraw the dials (the only thing that shows a meter) at most ~8 times a second. */
+  drawMeters() {
+    const t = Date.now(); if (t - (this.lastMeter ?? 0) < 120) return; this.lastMeter = t;
+    for (const a of this.actions) if (a.isDial()) this.render(a, this.cfg.get(a.id)).catch(() => {});
+  }
   draw() { for (const a of this.actions) this.render(a, this.cfg.get(a.id)).catch(() => {}); }
   async render() {}
   async fail(ev, e) { streamDeck.logger.warn(String(e)); await ev.action.showAlert(); }
@@ -29,7 +34,8 @@ class Volume extends Base {
   manifestId = "com.reroute.streamdeck.volume";
   async render(a, s) {
     const item = rr.find(s), name = item?.name ?? (rr.connected ? "Choose…" : "Re-Route off");
-    if (a.isDial()) return a.setFeedback({ title: name }); // the layout (layouts/name.json) shows only the name, large and centred
+    // Stream Deck + dial: the whole touch-strip section is one picture (name, live meter, red when muted).
+    if (a.isDial()) return a.setFeedback({ canvas: stripImage({ name, mute: !!item?.mute, level: item ? rr.level(s, item) : 0 }) });
     return a.setImage(nameImage(name));
   }
   async onKeyDown(ev) { await this.toggle(ev); }

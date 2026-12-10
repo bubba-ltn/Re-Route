@@ -130,13 +130,14 @@ impl Mixer {
             let out = &mut out.as_mut()[..n];
             let gt = if self.sink_mute[k] { 0.0 } else { self.sink_target[k] };
             let mut g = self.sink_cur[k];
-            let mut peak = 0.0f32;
+            let (mut peak, mut raw) = (0.0f32, 0.0f32);
             for frame in out.chunks_exact_mut(CHANNELS) {
                 g += (gt - g) * SMOOTH;
-                for x in frame.iter_mut() { *x *= g; peak = peak.max(x.abs()); }
+                for x in frame.iter_mut() { raw = raw.max(x.abs()); *x *= g; peak = peak.max(x.abs()); }
             }
             self.sink_cur[k] = g;
-            self.meters.push_sink(k, peak);
+            // The meter shows the level the output would have at its fader even while muted (so a muted output still "lives").
+            self.meters.push_sink(k, peak.max(raw * self.sink_target[k]));
         }
     }
 }
@@ -186,6 +187,16 @@ mod tests {
         h.send(Command::SetSourceMute { src: SourceId(0), mute: true });
         let outs = run(&mut m, &[vec![1.0; N]], 1, 4);
         assert!(tail(&outs[0]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_muted_sink_still_meters() {
+        let (mut m, mut h) = Mixer::new(1, 1);
+        h.send(Command::SetCrosspoint { src: SourceId(0), sink: SinkId(0), db: Some(0.0) });
+        h.send(Command::SetSinkMute { sink: SinkId(0), mute: true });
+        let outs = run(&mut m, &[vec![0.5; N]], 1, 40);
+        assert!(tail(&outs[0]).abs() < 1e-3, "audio is silent");
+        assert!(h.meters.take_sink(0) > 0.4, "but the meter still shows the level");
     }
 
     #[test]

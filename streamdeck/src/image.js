@@ -25,3 +25,20 @@ export function nameImage(name) {
   ${ls.map((l, i) => `<text x="72" y="${(y0 + i * lh).toFixed(1)}" font-family="Segoe UI, Arial" font-size="${size}" font-weight="600" fill="#e5e7eb" text-anchor="middle">${esc(l)}</text>`).join("\n  ")}
 </svg>`);
 }
+
+const meterColor = l => (l > 0.95 ? "#ef4444" : l > 0.8 ? "#eab308" : "#22c55e");
+
+/** The touch-strip section above a Stream Deck + dial (200x100): the name, a live level meter, and a red background when muted (meter turns grey). */
+export function stripImage({ name, mute, level }) {
+  const w = Math.round(Math.max(0, Math.min(1, level ?? 0)) * 176);
+  const longest = Math.max(...String(name).split(/\s+/).map(x => x.length), 1);
+  const size = longest <= 8 ? 28 : longest <= 11 ? 23 : 19;
+  const ls = lines(name, Math.max(8, Math.floor(184 / (size * 0.58)))).slice(0, 2);
+  const lh = size * 1.15, y0 = (ls.length > 1 ? 34 : 44) - ((ls.length - 1) * lh) / 2 + size * 0.35 + (ls.length > 1 ? 8 : 0);
+  return uri(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
+  <rect width="200" height="100" fill="${mute ? "#b91c1c" : "#1b1d23"}"/>
+  ${ls.map((l, i) => `<text x="100" y="${(y0 + i * lh).toFixed(1)}" font-family="Segoe UI, Arial" font-size="${size}" font-weight="700" fill="#ffffff" text-anchor="middle">${esc(l)}</text>`).join("\n  ")}
+  <rect x="12" y="72" width="176" height="14" rx="7" fill="${mute ? "#7f1d1d" : "#0f1013"}"/>
+  <rect x="12" y="72" width="${w}" height="14" rx="7" fill="${mute ? "#9ca3af" : meterColor(level ?? 0)}"/>
+</svg>`);
+}

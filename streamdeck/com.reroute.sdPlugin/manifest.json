@@ -21,7 +21,7 @@
       "Icon": "imgs/volume",
       "Tooltip": "Shows the name of an output or channel. Press to mute; on a dial, turn to change the volume.",
       "Controllers": ["Keypad", "Encoder"],
-      "Encoder": { "layout": "layouts/name.json", "TriggerDescription": { "Rotate": "Volume", "Push": "Mute", "Touch": "Mute" } },
+      "Encoder": { "layout": "$A0", "TriggerDescription": { "Rotate": "Volume", "Push": "Mute", "Touch": "Mute" } },
       "States": [{ "Image": "imgs/volume-key", "ShowTitle": false }]
     },
     {

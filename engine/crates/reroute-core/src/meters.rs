@@ -11,8 +11,8 @@ impl Meters {
         let mk = |n| (0..n).map(|_| AtomicU32::new(0)).collect();
         Self { sources: mk(sources), sinks: mk(sinks) }
     }
-    pub(crate) fn push_source(&self, i: usize, peak: f32) { Self::push(&self.sources[i], peak) }
-    pub(crate) fn push_sink(&self, i: usize, peak: f32) { Self::push(&self.sinks[i], peak) }
+    pub fn push_source(&self, i: usize, peak: f32) { Self::push(&self.sources[i], peak) }
+    pub fn push_sink(&self, i: usize, peak: f32) { Self::push(&self.sinks[i], peak) }
 
     fn push(slot: &AtomicU32, peak: f32) {
         // Peak-hold: only raise; UI resets on read. Non-negative floats order like their bits.

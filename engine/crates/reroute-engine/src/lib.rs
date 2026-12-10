@@ -183,6 +183,7 @@ impl Engine {
         let mut leaf = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_INPUTS];
         let mut ch_out = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_CHANNELS];
         let mut outs = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_SINKS];
+        let tick_meters = meters.clone();
         let tick_stats = Arc::new(TickStats::default());
         let ts = tick_stats.clone();
         let ticker = spawn_ticker(5_000, move |behind| {
@@ -211,6 +212,9 @@ impl Engine {
                 }
                 for e in s.chan_fx[c].iter_mut().filter(|e| !e.bypass) { e.fx.process(&mut buf); }
                 let rt = &mut s.chans[c];
+                // Meter at the fader level even while muted, so a muted channel still shows its signal.
+                let raw = buf.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                tick_meters.push_source(c, raw * rt.gain_t);
                 let t = if rt.mute { 0.0 } else { rt.gain_t };
                 let mut g = rt.gain_cur;
                 for frame in buf.chunks_exact_mut(CHANNELS) {
