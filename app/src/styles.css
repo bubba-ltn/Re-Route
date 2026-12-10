@@ -141,3 +141,5 @@ main { background: #1a1b1f; }
 .mfoot { display: flex; justify-content: space-between; margin-top: 16px; }
 .mfoot .danger { background: none; border: 1px solid #7f1d1d; color: #fca5a5; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
 .mfoot .primary { background: #c084fc; color: #2e1065; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-weight: 600; }
+.mitem.sel { background: #23202e; }
+.mitem em.bad { color: #f87171; }

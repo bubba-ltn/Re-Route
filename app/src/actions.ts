@@ -1,4 +1,4 @@
-import { createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setMixDevice } from "./engine";
+import { createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setMixDevice, setMixDevices } from "./engine";
 import { Device, Member, Node, useStore, uuid } from "./store";
 
 export const DEFAULT_CHANNELS = ["System", "Browser", "Stream", "Music", "Game", "AUX"];
@@ -41,18 +41,31 @@ export async function setMembers(id: number, members: Member[]) {
   catch (e) { useStore.getState().patchNode("source", id, { members: prev ?? [] }); throw e; }
 }
 
-/** Create an output. With no device it is virtual-only (mixed and metered, plays nowhere yet). */
-export async function newMix(name: string, device: Device | null, uid: string = uuid(), engineBind = true): Promise<Node> {
-  const id = inTauri ? await createMix(engineBind ? device?.id ?? null : null) : demoId++;
-  const node: Node = { id, uid, name, kind: "mix", device };
+/** Create an output. With no devices it is virtual-only (mixed and metered, plays nowhere yet).
+ *  `missing` lists device ids that aren't present right now: kept on the output but not opened. */
+export async function newMix(name: string, devices: Device[] = [], uid: string = uuid(), missing: string[] = []): Promise<Node> {
+  const live = devices.filter(d => !missing.includes(d.id));
+  const id = inTauri ? await createMix(null) : demoId++;
+  if (inTauri && live.length) await setMixDevices(id, live.map(d => d.id));
+  const node: Node = { id, uid, name, kind: "mix", devices, missing };
   useStore.getState().addSink(node);
   return node;
 }
 
-/** Point an existing output at a device (or none = virtual only). */
-export async function changeMixDevice(id: number, device: Device | null) {
-  if (inTauri) await setMixDevice(id, device?.id ?? null);
-  useStore.getState().patchNode("sink", id, { device, missing: false });
+/** Set every device an output plays to (empty = virtual only). Devices that were missing and are still listed stay missing. */
+export async function changeMixDevices(id: number, devices: Device[]) {
+  const node = useStore.getState().sinks.find(n => n.id === id);
+  const missing = (node?.missing ?? []).filter(m => devices.some(d => d.id === m));
+  const live = devices.filter(d => !missing.includes(d.id));
+  if (inTauri) await setMixDevices(id, live.map(d => d.id));
+  useStore.getState().patchNode("sink", id, { devices, missing });
+}
+
+/** Add one device to an output, or remove it if it's already there. */
+export async function toggleMixDevice(id: number, device: Device) {
+  const node = useStore.getState().sinks.find(n => n.id === id);
+  const cur = node?.devices ?? [];
+  await changeMixDevices(id, cur.some(d => d.id === device.id) ? cur.filter(d => d.id !== device.id) : [...cur, device]);
 }
 
 // ---- monitor: one output at a time is mirrored to a monitor device (headphones) ----
@@ -95,10 +108,11 @@ export async function setMonitor(target: string | null, device?: Device | null) 
     return;
   }
   if (id === null) {
-    id = inTauri ? await createMix(dev.id) : demoId++;
+    id = inTauri ? await createMix(null) : demoId++;
+    if (inTauri) await setMixDevices(id, [dev.id]);
     st.setMonitorState({ target, device: dev, id });
   } else {
-    if (st.monitor.device?.id !== dev.id && inTauri) await setMixDevice(id, dev.id);
+    if (st.monitor.device?.id !== dev.id && inTauri) await setMixDevices(id, [dev.id]);
     st.setMonitorState({ target, device: dev });
   }
   syncMonitor();

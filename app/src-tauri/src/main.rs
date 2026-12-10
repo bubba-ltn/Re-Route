@@ -278,12 +278,18 @@ fn remove_channel(id: u32, state: State<EngineState>) -> Result<(), String> {
 #[tauri::command]
 fn create_mix(device_id: Option<String>, state: State<EngineState>) -> Result<u32, String> {
     let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
-    engine.add_sink(SinkSpec { device_id })
+    engine.add_sink(SinkSpec { devices: device_id.into_iter().collect() })
 }
 
 #[tauri::command]
 fn set_mix_device(id: u32, device_id: Option<String>, state: State<EngineState>) -> Result<(), String> {
-    state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_sink_device(id, device_id)
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_sink_devices(id, device_id.into_iter().collect())
+}
+
+/// Set every device an output plays to (empty = virtual-only).
+#[tauri::command]
+fn set_mix_devices(id: u32, device_ids: Vec<String>, state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_sink_devices(id, device_ids)
 }
 
 #[tauri::command]
@@ -424,7 +430,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AppInfo, Catalog, listApps, listCatalog } from "../engine";
-import { addDefaultChannels, changeMixDevice, eligibleChannels, newChannel, newMix, setMembers, setMonitor } from "../actions";
+import { addDefaultChannels, changeMixDevices, eligibleChannels, newChannel, newMix, setMembers, setMonitor, toggleMixDevice } from "../actions";
 import { Member, useStore } from "../store";
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -116,7 +116,7 @@ export function CreateMix({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { listCatalog().then(setCat).catch(e => setErr(String(e))); }, []);
   const pick = async (device: { id: string; name: string } | null) => {
-    try { await newMix(name.trim() || device?.name || `Output ${n + 1}`, device); onClose(); }
+    try { await newMix(name.trim() || device?.name || `Output ${n + 1}`, device ? [device] : []); onClose(); }
     catch (e) { setErr(String(e)); }
   };
   return (
@@ -143,7 +143,8 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
   const monitored = st.monitor.target === node.uid;
   const monitoredOther = st.monitor.target && !monitored ? st.sinks.find(n => n.uid === st.monitor.target)?.name : null;
   const fail = (e: unknown) => setErr(String(e));
-  const pickOut = (d: { id: string; name: string } | null) => changeMixDevice(id, d).catch(fail);
+  const devs = node.devices ?? [];
+  const has = (d: { id: string }) => devs.some(x => x.id === d.id);
   return (
     <Modal title="Output" onClose={onClose}>
       {err && <div className="merr">{err}</div>}
@@ -158,9 +159,16 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
       </div>
       {tab === "out" && (
         <>
-          <h4>Plays to <small>a virtual output can be sent to any physical output</small></h4>
-          <button className="mitem" disabled={!node.device} onClick={() => pickOut(null)}>◌ No physical output <small>(virtual only)</small></button>
-          {cat?.renders.map(d => <button key={d.id} className="mitem" disabled={node.device?.id === d.id} onClick={() => pickOut(d)}>🔈 {d.name}{node.device?.id === d.id && <em> current</em>}</button>)}
+          <h4>Plays to <small>pick as many devices as you like; all play this mix</small></h4>
+          <button className="mitem" disabled={devs.length === 0} onClick={() => changeMixDevices(id, []).catch(fail)}>◌ No physical output <small>(virtual only)</small></button>
+          {cat?.renders.map(d => (
+            <button key={d.id} className={`mitem${has(d) ? " sel" : ""}`} onClick={() => toggleMixDevice(id, d).catch(fail)}>
+              {has(d) ? "☑" : "☐"} {d.name}{has(d) && node.missing?.includes(d.id) && <em className="bad"> not found</em>}
+            </button>
+          ))}
+          {devs.filter(d => !cat?.renders.some(r => r.id === d.id)).map(d => (
+            <button key={d.id} className="mitem sel" onClick={() => toggleMixDevice(id, d).catch(fail)}>☑ {d.name}<em className="bad"> not found</em></button>
+          ))}
         </>
       )}
       {tab === "mon" && (

@@ -16,7 +16,7 @@ function summary(n: Node, all: Node[]): string {
 }
 
 function Avatar({ node }: { node: Node }) {
-  const glyph = node.kind === "mix" ? (!node.device ? "📡" : isVirtual(node.device.name) ? "📡" : "🎧") : node.name[0]?.toUpperCase();
+  const glyph = node.kind === "mix" ? (!node.devices?.length || node.devices.every(d => isVirtual(d.name)) ? "📡" : "🎧") : node.name[0]?.toUpperCase();
   return <div className="avatar" style={{ background: node.kind === "channel" ? `hsl(${hue(node.name)} 50% 40%)` : "#3a3f4d" }}>{glyph}</div>;
 }
 
@@ -43,8 +43,8 @@ export function Matrix() {
             <Avatar node={k} />
             <div className="ct">
               <div className="nm" title={k.name}>{s.monitor.target === k.uid && <span title="Monitored">🎧 </span>}{k.name}</div>
-              <button className={k.device ? (k.missing ? "chip bad" : "chip") : "chip dim"} title="Change the output device" onClick={() => setDialog({ t: "device", id: k.id })}>
-                {k.device ? (k.missing ? `${k.device.name} (not found)` : k.device.name) : "Virtual only · choose device"}
+              <button className={k.devices?.length ? (k.missing?.length ? "chip bad" : "chip") : "chip dim"} title={k.devices?.map(d => d.name).join("\n") || "Choose output devices"} onClick={() => setDialog({ t: "device", id: k.id })}>
+                {k.devices?.length ? `${k.devices[0].name}${k.devices.length > 1 ? ` +${k.devices.length - 1} more` : ""}${k.missing?.length ? " (not found)" : ""}` : "Virtual only · choose device"}
               </button>
             </div>
             <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `sink:${k.id}` ? null : `sink:${k.id}`)}>〰</button>

@@ -31,9 +31,14 @@ pub enum SourceSpec {
     App { exe: String, pid: u32 },
 }
 
-/// An output (mix). `device_id: None` is a virtual-only mix: it is mixed and metered but plays nowhere
-/// until a physical device is assigned with `set_sink_device`.
-pub struct SinkSpec { pub device_id: Option<String> }
+/// An output (mix). With no devices it is virtual-only: mixed and metered but it plays nowhere until devices are
+/// assigned with `set_sink_devices`. With several devices, every one plays the same mix.
+#[derive(Default)]
+pub struct SinkSpec { pub devices: Vec<String> }
+impl SinkSpec {
+    pub fn none() -> Self { SinkSpec { devices: Vec::new() } }
+    pub fn one(id: String) -> Self { SinkSpec { devices: vec![id] } }
+}
 
 /// Mixer block: 5 ms at 48 kHz.
 const BLOCK: usize = 240;
@@ -46,7 +51,8 @@ const SRC_BAND: usize = 480;
 const SMOOTH: f32 = 0.002;
 
 struct FxEntry { id: u32, bypass: bool, fx: Box<dyn Effect> }
-struct SinkSlot { prod: Producer<f32>, stats: Arc<RingStats> }
+/// One ring per device an output plays to.
+struct SinkSlot { outs: Vec<(Producer<f32>, Arc<RingStats>)> }
 
 /// Mixer-thread health.
 #[derive(Default)]
@@ -110,7 +116,7 @@ struct Inner {
     in_streams: HashMap<usize, StreamHandle>,
     /// Process id each app input's stream was opened for.
     in_pid: HashMap<usize, u32>,
-    sink_streams: HashMap<usize, StreamHandle>,
+    sink_streams: HashMap<usize, Vec<StreamHandle>>,
 }
 
 pub struct Engine {
@@ -135,10 +141,11 @@ impl Inner {
     /// Would any cable now carry a device's own system-audio back into that device?
     fn check_loops(&self) -> Result<(), String> {
         for &(c, k) in &self.xp {
-            let Some(dev) = &self.sinks[k].device_id else { continue };
-            for i in self.reachable_inputs(c) {
-                if matches!(&self.inputs[i], Some(SourceSpec::Device { device_id, loopback: true }) if device_id == dev) {
-                    return Err("that would feed a device's own output back into itself".into());
+            for dev in &self.sinks[k].devices {
+                for i in self.reachable_inputs(c) {
+                    if matches!(&self.inputs[i], Some(SourceSpec::Device { device_id, loopback: true }) if device_id == dev) {
+                        return Err("that would feed a device's own output back into itself".into());
+                    }
                 }
             }
         }
@@ -219,7 +226,7 @@ impl Engine {
                 for e in s.sink_fx[k].iter_mut().filter(|e| !e.bypass) { e.fx.process(buf); }
                 if let Some(sl) = &mut s.sink[k] {
                     soft_clip(buf); // last stage: sources summing past full scale must not hard-clip at the device
-                    push_slice(&mut sl.prod, buf, &sl.stats);
+                    for (prod, stats) in sl.outs.iter_mut() { push_slice(prod, buf, stats); }
                 }
             }
             ts.max_work_us.fetch_max(began.elapsed().as_micros() as u32, Ordering::Relaxed);
@@ -398,19 +405,29 @@ impl Engine {
 
     // ---- outputs ----------------------------------------------------------------------------
 
+    /// Open a stream per device the output plays to. A device that can't open (unplugged) doesn't stop the others;
+    /// the error is only returned when none could open.
     fn ensure_sink(&self, g: &mut Inner, k: usize) -> Result<(), String> {
-        let Some(device_id) = g.sinks[k].device_id.clone() else { return Ok(()); }; // virtual-only mix: nothing to play to
-        if g.sink_streams.get(&k).is_some_and(|h| h.is_alive()) { return Ok(()); }
+        let devices = g.sinks[k].devices.clone();
+        if devices.is_empty() { return Ok(()); } // virtual-only mix: nothing to play to
+        if g.sink_streams.get(&k).is_some_and(|hs| hs.len() == devices.len() && hs.iter().all(|h| h.is_alive())) { return Ok(()); }
         self.release_sink(g, k);
-        let (prod, cons) = RingBuffer::<f32>::new(RING_FRAMES * CHANNELS);
-        let stats = Arc::new(RingStats::default());
-        let mut reader = AdaptiveReader::new(cons, stats.clone());
-        let h = spawn_render(device_id, move |buf| {
-            let n = buf.len() / CHANNELS;
-            reader.pull(buf, n + n / 2 + BLOCK / 2, n);
-        })?;
-        self.slots.lock().unwrap().sink[k] = Some(SinkSlot { prod, stats });
-        g.sink_streams.insert(k, h);
+        let (mut outs, mut handles, mut first_err) = (Vec::new(), Vec::new(), None);
+        for device_id in devices {
+            let (prod, cons) = RingBuffer::<f32>::new(RING_FRAMES * CHANNELS);
+            let stats = Arc::new(RingStats::default());
+            let mut reader = AdaptiveReader::new(cons, stats.clone());
+            match spawn_render(device_id, move |buf| {
+                let n = buf.len() / CHANNELS;
+                reader.pull(buf, n + n / 2 + BLOCK / 2, n);
+            }) {
+                Ok(h) => { outs.push((prod, stats)); handles.push(h); }
+                Err(e) => { first_err.get_or_insert(e); }
+            }
+        }
+        if outs.is_empty() { return Err(first_err.unwrap_or_else(|| "no output device could be opened".into())); }
+        self.slots.lock().unwrap().sink[k] = Some(SinkSlot { outs });
+        g.sink_streams.insert(k, handles);
         Ok(())
     }
 
@@ -428,13 +445,15 @@ impl Engine {
         Ok(g.sinks.len() as u32 - 1)
     }
 
-    /// Point an output at a physical/virtual device, or `None` for virtual-only.
-    pub fn set_sink_device(&self, id: u32, device_id: Option<String>) -> Result<(), String> {
+    /// Set the devices an output plays to (empty = virtual-only). Every device plays the same mix.
+    pub fn set_sink_devices(&self, id: u32, devices: Vec<String>) -> Result<(), String> {
         let mut g = self.inner.lock().unwrap();
         let k = id as usize;
         if k >= g.sinks.len() { return Err("unknown output".into()); }
-        let old = std::mem::replace(&mut g.sinks[k].device_id, device_id);
-        if let Err(e) = g.check_loops() { g.sinks[k].device_id = old; return Err(e); }
+        let mut seen = HashSet::new();
+        let devices: Vec<String> = devices.into_iter().filter(|d| seen.insert(d.clone())).collect();
+        let old = std::mem::replace(&mut g.sinks[k].devices, devices);
+        if let Err(e) = g.check_loops() { g.sinks[k].devices = old; return Err(e); }
         self.release_sink(&mut g, k);
         if g.xp.iter().any(|&(_, b)| b == k) { self.ensure_sink(&mut g, k)?; }
         Ok(())
@@ -447,7 +466,7 @@ impl Engine {
         if k >= g.sinks.len() { return; }
         g.xp.retain(|&(_, b)| b != k);
         self.release_sink(&mut g, k);
-        g.sinks[k].device_id = None;
+        g.sinks[k].devices.clear();
         if !g.free_sinks.contains(&k) { g.free_sinks.push(k); }
         self.refresh(&mut g);
     }
@@ -496,7 +515,7 @@ impl Engine {
             max_behind: t.max_behind.load(Ordering::Relaxed),
             max_work_us: t.max_work_us.load(Ordering::Relaxed),
             sources: s.inputs.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| snap(i, &r.stats))).collect(),
-            sinks: s.sink.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| snap(i, &r.stats))).collect(),
+            sinks: s.sink.iter().enumerate().filter_map(|(i, r)| r.as_ref().and_then(|r| r.outs.first().map(|(_, st)| snap(i, st)))).collect(),
         }
     }
 
@@ -515,7 +534,7 @@ pub fn sink(i: u32) -> SinkId { SinkId(i) }
 mod tests {
     use super::*;
 
-    fn engine() -> Engine { Engine::new(vec![], vec![SinkSpec { device_id: None }]).unwrap() }
+    fn engine() -> Engine { Engine::new(vec![], vec![SinkSpec::none()]).unwrap() }
 
     #[test]
     fn channels_nest_and_loops_are_rejected() {

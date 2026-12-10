@@ -41,6 +41,8 @@ export const refreshStreams = () => invoke<number[]>("refresh_streams");
 export const removeChannel = (id: number) => invoke<void>("remove_channel", { id });
 export const createMix = (deviceId: string | null) => invoke<number>("create_mix", { deviceId });
 export const setMixDevice = (id: number, deviceId: string | null) => invoke<void>("set_mix_device", { id, deviceId });
+/** Every device an output plays to (empty = virtual-only). */
+export const setMixDevices = (id: number, deviceIds: string[]) => invoke<void>("set_mix_devices", { id, deviceIds });
 export const removeMix = (id: number) => invoke<void>("remove_mix", { id });
 
 export interface PluginInfo { name: string; vendor: string; category: string; path: string; cid: string }

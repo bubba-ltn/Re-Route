@@ -131,7 +131,7 @@ fn main() {
 
             let engine = Engine::new(
                 vec![spec],
-                vec![SinkSpec { device_id: Some(k.id.clone()) }],
+                vec![SinkSpec::one(k.id.clone())],
             ).expect("engine");
             let ch = engine.add_channel().expect("channel");
             engine.set_members(ch, vec![0], vec![]).expect("members");

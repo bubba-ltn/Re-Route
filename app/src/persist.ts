@@ -15,7 +15,7 @@ interface Layout {
   /** VB-Audio cables have been attached once (one output per cable). */
   vbBound?: boolean;
   channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean }[];
-  mixes: { uid: string; name: string; device: { id: string; name: string } | null; gain: number; mute: boolean }[];
+  mixes: { uid: string; name: string; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null; gain: number; mute: boolean }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
   /** Which output is monitored, and on which device. */
   monitor?: { target: string | null; device: { id: string; name: string } | null };
@@ -33,7 +33,7 @@ function snapshot(defaultsAdded: boolean): Layout {
     chUid.set(n.id, n.uid);
   }
   for (const n of st.sinks) {
-    L.mixes.push({ uid: n.uid, name: n.name, device: n.device ?? null, gain: st.sinkGain[n.id] ?? 0, mute: !!st.sinkMute[n.id] });
+    L.mixes.push({ uid: n.uid, name: n.name, devices: n.devices ?? [], gain: st.sinkGain[n.id] ?? 0, mute: !!st.sinkMute[n.id] });
     mixUid.set(n.id, n.uid);
   }
   for (const [kk, db] of Object.entries(st.xp)) {
@@ -56,7 +56,7 @@ function migrateV1(old: any): Layout {
   const mixes = (old.mixes ?? []).map((m: any) => {
     const uid = newUid();
     mixUid.set(m.deviceId, uid);
-    return { uid, name: m.name, device: { id: m.deviceId, name: m.sub || m.name }, gain: m.gain ?? 0, mute: !!m.mute };
+    return { uid, name: m.name, devices: [{ id: m.deviceId, name: m.sub || m.name }], gain: m.gain ?? 0, mute: !!m.mute };
   });
   const cables = (old.cables ?? []).flatMap((c: any) => {
     const ch = chUid.get(c.ch), mix = mixUid.get(c.mix);
@@ -110,9 +110,9 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       }
       // 3. outputs (a device that isn't present stays recorded but unconnected)
       for (const m of L.mixes) {
-        const present = !m.device || ren.has(m.device.id);
-        const n = await newMix(m.name, m.device, m.uid, present);
-        if (!present) st.patchNode("sink", n.id, { missing: true });
+        const devs = m.devices ?? (m.device ? [m.device] : []);
+        await newMix(m.name, devs, m.uid, devs.filter(d => !ren.has(d.id)).map(d => d.id));
+        const n = useStore.getState().sinks.find(x => x.uid === m.uid)!;
         mixByUid.set(m.uid, n.id);
         if (m.gain !== 0) st.setSinkGain(n.id, m.gain);
         if (m.mute) st.setSinkMute(n.id, true);
@@ -142,8 +142,8 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         }
       }
       for (const m of cables.mixes) {
-        if (!st.sinks.some(n => n.device?.id === m.device.id)) {
-          await newMix(m.name, m.device).catch(e => useStore.setState({ error: String(e) }));
+        if (!st.sinks.some(n => n.devices?.some(d => d.id === m.device.id))) {
+          await newMix(m.name, [m.device]).catch(e => useStore.setState({ error: String(e) }));
         }
       }
       driverBound = true;
@@ -156,8 +156,8 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       const st = useStore.getState();
       const plan = planVbCables(vb);
       for (const { name, cable } of plan.mixes) {
-        if (!st.sinks.some(n => n.device?.id === cable.input.id)) {
-          await newMix(name, cable.input).catch(e => useStore.setState({ error: String(e) }));
+        if (!st.sinks.some(n => n.devices?.some(d => d.id === cable.input.id))) {
+          await newMix(name, [cable.input]).catch(e => useStore.setState({ error: String(e) }));
         }
       }
       vbBound = true;

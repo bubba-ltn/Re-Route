@@ -14,10 +14,10 @@ export interface Node {
   kind: "channel" | "mix";
   /** Channels: what it is made of. */
   members?: Member[];
-  /** Mixes: physical/virtual device it plays to (null = virtual only). */
-  device?: Device | null;
-  /** Mixes: the chosen device isn't present right now (kept so it comes back when plugged in). */
-  missing?: boolean;
+  /** Mixes: the devices it plays to (empty = virtual only). Every device plays the same mix. */
+  devices?: Device[];
+  /** Mixes: ids of chosen devices that aren't present right now (kept so they come back when plugged in). */
+  missing?: string[];
 }
 export interface FxSlot { id: number; name: string; bypass: boolean }
 
@@ -69,8 +69,8 @@ interface State {
 // Browser-only demo content so the UI can be developed without the engine.
 const demoSources: Node[] = ["System", "Browser", "Stream", "Music", "Game", "AUX"].map((name, id) => ({ id, uid: `d${id}`, name, kind: "channel" as const, members: id === 1 ? [{ type: "input" as const, kind: "app" as const, key: "brave", name: "Brave" }] : [] }));
 const demoSinks: Node[] = [
-  { id: 0, uid: "m0", name: "Monitor", kind: "mix", device: { id: "x", name: "Headphones" } },
-  { id: 1, uid: "m1", name: "Stream Mix", kind: "mix", device: null },
+  { id: 0, uid: "m0", name: "Monitor", kind: "mix", devices: [{ id: "x", name: "Headphones" }] },
+  { id: 1, uid: "m1", name: "Stream Mix", kind: "mix", devices: [] },
 ];
 
 export const useStore = create<State>((set, get) => {
