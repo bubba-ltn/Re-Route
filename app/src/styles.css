@@ -80,7 +80,9 @@ main { background: #1a1b1f; }
 .cell.empty:hover { background: #2a2c33; border-color: #3b4254; }
 .cell.on { border-color: #16a34a; background: #1f2a24; }
 .cell.on.muted { background: #3a2124; border-color: #7f1d1d; }
-.cell.on.muted .spk { color: #f87171; border: 1px solid #ef4444; }
+.cell.on.own .spk { color: #f87171; border: 1px solid #ef4444; }
+.rowhead.muted, .colhead.muted { background: #3a2124; box-shadow: inset 0 0 0 1px #7f1d1d; }
+.rowhead.muted input[type=range] { opacity: 0.4; }
 .wl input[type=range] { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; background: #15161a; outline: none; width: 100%; }
 .wl input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #c084fc; cursor: pointer; }
 .cell.on input[type=range]::-webkit-slider-thumb { background: #4ade80; }
@@ -155,3 +157,5 @@ main { background: #1a1b1f; }
 .setrow input { margin-top: 3px; width: 16px; height: 16px; accent-color: #c084fc; }
 .setrow small { display: block; color: #9ca3af; font-size: 12px; margin-top: 2px; }
 .gear { margin-left: 8px; background: none; border: 0; color: #9ca3af; font-size: 18px; cursor: pointer; } .gear:hover { color: #fff; }
+
+.colhead { grid-template-columns: 40px minmax(0, 1fr) auto auto auto; }

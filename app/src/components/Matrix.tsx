@@ -51,7 +51,7 @@ export function Matrix() {
       <div className="wl-grid" style={{ gridTemplateColumns: `360px ${"250px ".repeat(cols)}64px` }}>
         <div />
         {s.sinks.map(k => (
-          <div key={k.id} className="colhead">
+          <div key={k.id} className={`colhead${s.sinkMute[k.id] ? " muted" : ""}`}>
             <Avatar node={k} />
             <div className="ct">
               <div className="nm" title={k.name}>{s.monitor.target === k.uid && <span title="Monitored">🎧 </span>}{k.name}</div>
@@ -59,6 +59,7 @@ export function Matrix() {
                 {k.devices?.length ? `${k.devices[0].name}${k.devices.length > 1 ? ` +${k.devices.length - 1} more` : ""}${k.missing?.length ? " (not found)" : ""}` : "Virtual only · choose device"}
               </button>
             </div>
+            <button className={s.sinkMute[k.id] ? "spk off" : "spk"} title={s.sinkMute[k.id] ? "Unmute output" : "Mute output"} onClick={() => s.setSinkMute(k.id, !s.sinkMute[k.id])}>{s.sinkMute[k.id] ? "🔇" : "🔊"}</button>
             <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `sink:${k.id}` ? null : `sink:${k.id}`)}>〰</button>
             <button className="icon x" title="Remove output" onClick={() => s.removeSink(k.id)}>×</button>
             <Level v={s.sinkMeter[k.id] ?? 0} muted={!!s.sinkMute[k.id]} />
@@ -86,7 +87,7 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
   const muted = !!s.srcMute[src.id];
   return (
     <>
-      <div className="rowhead">
+      <div className={`rowhead${muted ? " muted" : ""}`}>
         <Avatar node={src} />
         <div className="ct">
           <div className="nm" title={src.name}>{src.name}</div>
@@ -104,9 +105,10 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
         const db = s.xp[kk];
         const on = db !== undefined;
         const m = !!s.xpMute[kk];
+        const dead = m || muted || !!s.sinkMute[k.id]; // this send is silent: its own mute, or its source or output is muted
         if (!on) return <button key={k.id} className="cell empty" title="Click to connect" onClick={() => s.connect(src.id, k.id)} />;
         return (
-          <div key={k.id} className={`cell on${m ? " muted" : ""}`}>
+          <div key={k.id} className={`cell on${dead ? " muted" : ""}${m ? " own" : ""}`}>
             <button className="spk" title={m ? "Unmute" : "Mute"} onClick={() => s.toggleXpMute(src.id, k.id)}>{m ? "🔇" : "🔊"}</button>
             <PctSlider db={db} onDb={d => s.setXp(src.id, k.id, d)} />
             <button className="icon x" title="Disconnect" onClick={() => s.disconnect(src.id, k.id)}>×</button>
