@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -16,9 +16,11 @@ use tungstenite::{accept_hdr, http, Message};
 
 pub const PORT: u16 = 1825;
 
+struct Client { tx: mpsc::Sender<String>, meters: Arc<AtomicBool> }
+
 #[derive(Default)]
 pub struct ApiState {
-    clients: Mutex<Vec<mpsc::Sender<String>>>,
+    clients: Mutex<Vec<Client>>,
     pending: Mutex<HashMap<u64, mpsc::Sender<Result<Value, String>>>>,
     state: Mutex<Value>,
     next: Mutex<u64>,
@@ -47,12 +49,24 @@ fn serve(app: AppHandle, stream: TcpStream) {
     let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(30)));
     let api = app.state::<ApiState>();
     let (tx, rx) = mpsc::channel::<String>();
-    api.clients.lock().unwrap().push(tx);
+    let wants_meters = Arc::new(AtomicBool::new(false));
+    api.clients.lock().unwrap().push(Client { tx, meters: wants_meters.clone() });
     let first = api.state.lock().unwrap().clone();
     if !first.is_null() { let _ = ws.send(Message::Text(notify(&first))); }
     loop {
         match ws.read() {
-            Ok(Message::Text(t)) => { if ws.send(Message::Text(respond(&app, &t))).is_err() { break; } }
+            Ok(Message::Text(t)) => {
+                let reply = match serde_json::from_str::<Value>(&t) {
+                    // Per-connection setting, so it is handled here rather than in the UI.
+                    Ok(v) if v.get("method").and_then(Value::as_str) == Some("subscribeMeters") => {
+                        let on = v.pointer("/params/enabled").and_then(Value::as_bool).unwrap_or(true);
+                        wants_meters.store(on, Ordering::Relaxed);
+                        json!({"jsonrpc": "2.0", "id": v.get("id").cloned().unwrap_or(Value::Null), "result": {"meters": on}}).to_string()
+                    }
+                    _ => respond(&app, &t),
+                };
+                if ws.send(Message::Text(reply)).is_err() { break; }
+            }
             Ok(Message::Close(_)) => break,
             Ok(_) => {}
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
@@ -107,5 +121,15 @@ pub fn api_reply(req_id: u64, ok: bool, value: Value, state: State<ApiState>) {
 pub fn api_publish(snapshot: Value, state: State<ApiState>) {
     let msg = notify(&snapshot);
     *state.state.lock().unwrap() = snapshot;
-    state.clients.lock().unwrap().retain(|c| c.send(msg.clone()).is_ok());
+    state.clients.lock().unwrap().retain(|c| c.tx.send(msg.clone()).is_ok());
+}
+
+/// Send live levels to the clients that asked for them (`subscribeMeters`). Levels are 0..1 on the same -60..0 dB scale the app's
+/// meters use, keyed by the `id` of each output/channel in the state. `build` is only called when someone is listening.
+pub fn push_meters(app: &AppHandle, build: impl FnOnce() -> Value) {
+    let api = app.state::<ApiState>();
+    let mut clients = api.clients.lock().unwrap();
+    if !clients.iter().any(|c| c.meters.load(Ordering::Relaxed)) { return; }
+    let msg = json!({"jsonrpc": "2.0", "method": "meters", "params": build()}).to_string();
+    clients.retain(|c| !c.meters.load(Ordering::Relaxed) || c.tx.send(msg.clone()).is_ok());
 }

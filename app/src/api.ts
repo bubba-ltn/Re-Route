@@ -12,8 +12,8 @@ export function snapshot() {
   const st = useStore.getState();
   return {
     version: 1,
-    outputs: st.sinks.map(n => ({ uid: n.uid, name: n.name, volume: pct(st.sinkGain[n.id] ?? 0), mute: !!st.sinkMute[n.id], devices: (n.devices ?? []).map(d => d.name), monitored: st.monitor.target === n.uid })),
-    channels: st.sources.map(n => ({ uid: n.uid, name: n.name, volume: pct(st.srcGain[n.id] ?? 0), mute: !!st.srcMute[n.id] })),
+    outputs: st.sinks.map(n => ({ id: n.id, uid: n.uid, name: n.name, volume: pct(st.sinkGain[n.id] ?? 0), mute: !!st.sinkMute[n.id], devices: (n.devices ?? []).map(d => d.name), monitored: st.monitor.target === n.uid })),
+    channels: st.sources.map(n => ({ id: n.id, uid: n.uid, name: n.name, volume: pct(st.srcGain[n.id] ?? 0), mute: !!st.srcMute[n.id] })),
     cables: Object.entries(st.xp).flatMap(([k, db]) => {
       const [s, t] = k.split(":").map(Number);
       const ch = st.sources.find(n => n.id === s), out = st.sinks.find(n => n.id === t);

@@ -108,13 +108,24 @@ fn init_engine(app: AppHandle, state: State<EngineState>) -> Result<Catalog, Str
         };
         if health_app.emit("health", frame).is_err() { break; }
     });
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(33));
-        let frame = MeterFrame {
-            src: (0..meter_engine.source_count()).map(|i| meters.take_source(i)).collect(),
-            sink: (0..meter_engine.sink_count()).map(|i| meters.take_sink(i)).collect(),
-        };
-        if app.emit("meters", frame).is_err() { break; }
+    std::thread::spawn(move || {
+        let mut tick = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_millis(33));
+            let frame = MeterFrame {
+                src: (0..meter_engine.source_count()).map(|i| meters.take_source(i)).collect(),
+                sink: (0..meter_engine.sink_count()).map(|i| meters.take_sink(i)).collect(),
+            };
+            tick += 1;
+            if tick % 2 == 0 {
+                // ~15 updates a second to API clients, on the app's own -60..0 dB display scale
+                let scale = |v: &Vec<f32>| -> serde_json::Value {
+                    v.iter().enumerate().map(|(i, &x)| (i.to_string(), serde_json::json!(if x <= 0.0 { 0.0 } else { ((20.0 * x.log10() + 60.0) / 60.0).clamp(0.0, 1.0) }))).collect::<serde_json::Map<_, _>>().into()
+                };
+                api::push_meters(&app, || serde_json::json!({"outputs": scale(&frame.sink), "channels": scale(&frame.src)}));
+            }
+            if app.emit("meters", frame).is_err() { break; }
+        }
     });
     *slot = Some(engine);
     catalog()
