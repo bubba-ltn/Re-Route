@@ -14,3 +14,4 @@ driver/_build/
 *.obj
 *.cer
 *.pfx
+driver/_vm/
