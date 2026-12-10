@@ -69,49 +69,22 @@ fn main() {
         }
         // loop-test <playback device> <recording device> [secs=3] [freq=440]
         // Plays a tone into a playback device and measures what arrives on a recording device
-        // (use a virtual cable's two ends to test the driver). Exits 0 on pass, 1 on fail.
+        // (use a virtual cable's two ends to test the driver). Exits 0 only if the tone is clean.
         Some("loop-test") if args.len() >= 3 => {
-            use reroute_wasapi::{spawn_capture, spawn_render, CaptureTarget};
-            use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-            use std::sync::Arc;
+            use reroute_wasapi::spawn_render;
             let secs: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(3);
             let freq: f32 = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(440.0);
             let play = find(&devs, Flow::Render, &args[1]);
             let rec = find(&devs, Flow::Capture, &args[2]);
-            println!("play {freq} Hz into  : {}
-record from       : {}", play.name, rec.name);
-
-            let peak = Arc::new(AtomicU32::new(0));
-            let frames = Arc::new(AtomicU64::new(0));
-            let crossings = Arc::new(AtomicU64::new(0));
-            let (p2, f2, c2) = (peak.clone(), frames.clone(), crossings.clone());
-            let mut prev = 0.0f32;
-            let _cap = spawn_capture(CaptureTarget::Device { id: rec.id.clone(), loopback: false }, move |d| {
-                for fr in d.chunks_exact(2) {
-                    let x = fr[0];
-                    p2.fetch_max(x.abs().to_bits(), Ordering::Relaxed);
-                    if prev <= 0.0 && x > 0.0 { c2.fetch_add(1, Ordering::Relaxed); }
-                    prev = x;
-                }
-                f2.fetch_add((d.len() / 2) as u64, Ordering::Relaxed);
-            }).unwrap_or_else(|e| { eprintln!("can't record: {e}"); std::process::exit(1) });
+            println!("play {freq} Hz into : {}", play.name);
+            println!("record from      : {}", rec.name);
             let mut phase = 0.0f32;
             let step = 2.0 * std::f32::consts::PI * freq / 48_000.0;
             let _play = spawn_render(play.id.clone(), move |buf| {
                 for fr in buf.chunks_exact_mut(2) { let v = 0.3 * phase.sin(); fr[0] = v; fr[1] = v; phase = (phase + step) % (2.0 * std::f32::consts::PI); }
             }).unwrap_or_else(|e| { eprintln!("can't play: {e}"); std::process::exit(1) });
-
-            // Ignore the first second (streams starting up), measure the rest.
-            std::thread::sleep(Duration::from_millis(1000));
-            peak.store(0, Ordering::Relaxed); let (f0, c0) = (frames.load(Ordering::Relaxed), crossings.load(Ordering::Relaxed));
-            std::thread::sleep(Duration::from_secs(secs));
-            let pk = f32::from_bits(peak.load(Ordering::Relaxed));
-            let dur = (frames.load(Ordering::Relaxed) - f0) as f32 / 48_000.0;
-            let est = if dur > 0.0 { (crossings.load(Ordering::Relaxed) - c0) as f32 / dur } else { 0.0 };
-            println!("recorded {dur:.2} s, peak {pk:.3}, estimated frequency {est:.1} Hz");
-            let ok = pk > 0.05 && (est - freq).abs() < freq * 0.05;
-            println!("{}", if ok { "PASS: the tone came through the cable" } else if pk < 0.001 { "SILENT: nothing arrived on the recording device" } else { "FAIL: signal arrived but is not the tone we played" });
-            std::process::exit(if ok { 0 } else { 1 });
+            let st = record_tone(rec.id.clone(), freq, 1000, secs);
+            std::process::exit(if report_tone(&st, freq) { 0 } else { 1 });
         }
         Some("apps") => for a in list_app_sessions().expect("sessions") {
             println!("{:<24} pid {:<7} {}", a.exe, a.pid, if a.active { "playing" } else { "idle" });
@@ -133,39 +106,14 @@ record from       : {}", play.name, rec.name);
             }).unwrap_or_else(|e| { eprintln!("can't play: {e}"); std::process::exit(1) });
             std::thread::sleep(Duration::from_secs(secs));
         }
-        // listen <recording device> <secs> [freq=440]: record and check for the tone. Exit 0 = tone heard.
+        // listen <recording device> <secs> [freq=440]: record and check for a clean tone. Exit 0 = clean tone heard.
         Some("listen") if args.len() >= 3 => {
-            use reroute_wasapi::{spawn_capture, CaptureTarget};
-            use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-            use std::sync::Arc;
             let secs: u64 = args[2].parse().unwrap_or(4);
             let freq: f32 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(440.0);
             let rec = find(&devs, Flow::Capture, &args[1]);
-            let peak = Arc::new(AtomicU32::new(0));
-            let frames = Arc::new(AtomicU64::new(0));
-            let crossings = Arc::new(AtomicU64::new(0));
-            let (p2, f2, c2) = (peak.clone(), frames.clone(), crossings.clone());
-            let mut prev = 0.0f32;
-            let _cap = spawn_capture(CaptureTarget::Device { id: rec.id.clone(), loopback: false }, move |d| {
-                for fr in d.chunks_exact(2) {
-                    let x = fr[0];
-                    p2.fetch_max(x.abs().to_bits(), Ordering::Relaxed);
-                    if prev <= 0.0 && x > 0.0 { c2.fetch_add(1, Ordering::Relaxed); }
-                    prev = x;
-                }
-                f2.fetch_add((d.len() / 2) as u64, Ordering::Relaxed);
-            }).unwrap_or_else(|e| { eprintln!("can't record: {e}"); std::process::exit(1) });
-            std::thread::sleep(Duration::from_millis(1000));
-            peak.store(0, Ordering::Relaxed);
-            let (f0, c0) = (frames.load(Ordering::Relaxed), crossings.load(Ordering::Relaxed));
-            std::thread::sleep(Duration::from_secs(secs));
-            let pk = f32::from_bits(peak.load(Ordering::Relaxed));
-            let dur = (frames.load(Ordering::Relaxed) - f0) as f32 / 48_000.0;
-            let est = if dur > 0.0 { (crossings.load(Ordering::Relaxed) - c0) as f32 / dur } else { 0.0 };
-            println!("listened to {} for {dur:.2} s: peak {pk:.3}, estimated frequency {est:.1} Hz", rec.name);
-            let ok = pk > 0.05 && (est - freq).abs() < freq * 0.05;
-            println!("{}", if ok { "HEARD: the tone is on this recording device" } else if pk < 0.001 { "SILENT: nothing on this recording device" } else { "OTHER: signal present but not the expected tone" });
-            std::process::exit(if ok { 0 } else { 1 });
+            println!("listening to {}", rec.name);
+            let st = record_tone(rec.id.clone(), freq, 1000, secs);
+            std::process::exit(if report_tone(&st, freq) { 0 } else { 1 });
         }
         Some("route") if args.len() >= 3 => {
             let secs: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(5);
@@ -200,4 +148,63 @@ record from       : {}", play.name, rec.name);
         }
         _ => usage(),
     }
+}
+
+
+/// Continuity statistics of a recorded pure tone (left channel).
+#[derive(Default, Clone)]
+struct ToneStats { frames: u64, peak: f32, crossings: u64, jumps: u64, max_jump: f32, dropouts: u64, run: u32, prev: f32, seen_signal: bool, jump_limit: f32 }
+
+impl ToneStats {
+    fn feed(&mut self, d: &[f32]) {
+        for fr in d.chunks_exact(2) {
+            let x = fr[0];
+            self.peak = self.peak.max(x.abs());
+            if self.prev <= 0.0 && x > 0.0 { self.crossings += 1; }
+            let j = (x - self.prev).abs();
+            if self.frames > 0 {
+                if j > self.jump_limit { self.jumps += 1; }
+                if j > self.max_jump { self.max_jump = j; }
+            }
+            // 16 samples (0.33 ms) of near-silence in the middle of a tone = a dropout
+            if x.abs() < 0.0005 {
+                self.run += 1;
+                if self.run == 16 && self.seen_signal { self.dropouts += 1; }
+            } else {
+                self.run = 0;
+                if x.abs() > 0.05 { self.seen_signal = true; }
+            }
+            self.prev = x;
+            self.frames += 1;
+        }
+    }
+}
+
+/// Record `secs` seconds from a capture device (after a warm-up) and return continuity statistics for a 0.3-amplitude tone.
+fn record_tone(rec_id: String, freq: f32, warm_ms: u64, secs: u64) -> ToneStats {
+    use reroute_wasapi::{spawn_capture, CaptureTarget};
+    use std::sync::{Arc, Mutex};
+    // a clean 0.3-amplitude sine never moves more than this between samples; allow 2.5x + slack
+    let limit = 2.5 * 0.3 * 2.0 * std::f32::consts::PI * freq / 48_000.0 + 0.005;
+    let stats = Arc::new(Mutex::new(ToneStats { jump_limit: limit, ..Default::default() }));
+    let s2 = stats.clone();
+    let _cap = spawn_capture(CaptureTarget::Device { id: rec_id, loopback: false }, move |d| { s2.lock().unwrap().feed(d); })
+        .unwrap_or_else(|e| { eprintln!("can't record: {e}"); std::process::exit(1) });
+    std::thread::sleep(Duration::from_millis(warm_ms));
+    *stats.lock().unwrap() = ToneStats { jump_limit: limit, ..Default::default() };
+    std::thread::sleep(Duration::from_secs(secs));
+    let r = stats.lock().unwrap().clone();
+    r
+}
+
+/// Print the result; true only for a clean tone (right pitch, no dropouts, no sudden jumps).
+fn report_tone(s: &ToneStats, freq: f32) -> bool {
+    let dur = s.frames as f32 / 48_000.0;
+    let est = if dur > 0.0 { s.crossings as f32 / dur } else { 0.0 };
+    println!("recorded {dur:.2} s: peak {:.3}, frequency {est:.1} Hz, dropouts {}, jumps {} (largest {:.3})", s.peak, s.dropouts, s.jumps, s.max_jump);
+    let pitch_ok = (est - freq).abs() < freq * 0.02;
+    if s.peak < 0.001 { println!("SILENT: nothing arrived"); false }
+    else if s.peak > 0.05 && pitch_ok && s.dropouts == 0 && s.jumps == 0 { println!("CLEAN: an unbroken tone arrived"); true }
+    else if s.peak > 0.05 { println!("GLITCHY: the tone arrived but with {} dropouts and {} jumps", s.dropouts, s.jumps); false }
+    else { println!("WRONG: signal present but not the expected tone"); false }
 }

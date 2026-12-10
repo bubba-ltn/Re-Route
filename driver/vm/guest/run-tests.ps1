@@ -13,7 +13,7 @@ foreach ($c in $cables) {
   $play = "$($c[0]) (Re-Route"; $rec = "$($c[1]) (Re-Route"
   Write-Host ""
   Write-Host "---- $($c[0]) -> $($c[1]) ----"
-  & $cli loop-test $play $rec 3 440 | Out-Host
+  & $cli loop-test $play $rec 6 440 | Out-Host
   if ($LASTEXITCODE -eq 0) { $pass++ } else { $fail++ }
 }
 Write-Host ""
