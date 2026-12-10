@@ -21,6 +21,17 @@ function Avatar({ node }: { node: Node }) {
   return <div className="avatar" style={{ background: node.kind === "channel" ? `hsl(${hue(node.name)} 50% 40%)` : "#3a3f4d" }}>{glyph}</div>;
 }
 
+/** A 0-100 % volume slider with its value written next to it. `db` in, dB out (the store keeps dB). */
+function PctSlider({ db, onDb }: { db: number; onDb: (db: number) => void }) {
+  const p = dbToPct(db);
+  return (
+    <div className="sl">
+      <input type="range" min={0} max={100} step={1} value={p} onChange={e => onDb(pctToDb(+e.target.value))} title={`${p}%`} />
+      <span>{p}%</span>
+    </div>
+  );
+}
+
 function Level({ v }: { v: number }) {
   const db = v <= 0 ? -60 : Math.max(-60, 20 * Math.log10(v));
   return <div className="lvl"><div style={{ width: `${((db + 60) / 60) * 100}%`, background: db > -3 ? "#ef4444" : db > -12 ? "#eab308" : "#22c55e" }} /></div>;
@@ -82,7 +93,7 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
           <button className={(src.members ?? []).length ? "chip" : "chip dim"} title="Add or remove apps, inputs and channels" onClick={openMembers}>{summary(src, s.sources)}</button>
         </div>
         <button className={muted ? "spk off" : "spk"} title={muted ? "Unmute" : "Mute"} onClick={() => s.setSrcMute(src.id, !muted)}>{muted ? "🔇" : "🔊"}</button>
-        <input type="range" min={0} max={100} step={1} value={dbToPct(s.srcGain[src.id] ?? 0)} onChange={e => s.setSrcGain(src.id, pctToDb(+e.target.value))} title={`${dbToPct(s.srcGain[src.id] ?? 0)}%`} />
+        <PctSlider db={s.srcGain[src.id] ?? 0} onDb={d => s.setSrcGain(src.id, d)} />
         <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `source:${src.id}` ? null : `source:${src.id}`)}>〰</button>
         <button className="icon x" title="Remove channel" onClick={() => s.removeSource(src.id)}>×</button>
         <Level v={s.srcMeter[src.id] ?? 0} />
@@ -97,7 +108,7 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
         return (
           <div key={k.id} className={`cell on${m ? " muted" : ""}`}>
             <button className="spk" title={m ? "Unmute" : "Mute"} onClick={() => s.toggleXpMute(src.id, k.id)}>{m ? "🔇" : "🔊"}</button>
-            <input type="range" min={0} max={100} step={1} value={dbToPct(db)} onChange={e => s.setXp(src.id, k.id, pctToDb(+e.target.value))} title={`${dbToPct(db)}%`} />
+            <PctSlider db={db} onDb={d => s.setXp(src.id, k.id, d)} />
             <button className="icon x" title="Disconnect" onClick={() => s.disconnect(src.id, k.id)}>×</button>
           </div>
         );
