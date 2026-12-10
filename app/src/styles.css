@@ -1,0 +1,46 @@
+:root { color-scheme: dark; font-family: Segoe UI, system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #0f1115; color: #e5e7eb; }
+.shell { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: #171a21; border-bottom: 1px solid #262b36; }
+header h1 { font-size: 16px; margin: 0; }
+nav button, .mute, .cell { background: #232834; color: inherit; border: 1px solid #323948; border-radius: 6px; cursor: pointer; }
+nav button { padding: 6px 14px; }
+nav button.active { background: #2563eb; border-color: #3b82f6; }
+.badge { margin-left: auto; font-size: 12px; color: #9ca3af; }
+main { position: relative; overflow: auto; min-height: 0; }
+.meter { height: 6px; background: #0b0d11; border-radius: 3px; overflow: hidden; width: 100%; }
+.meter .fill { height: 100%; transition: width 40ms linear; }
+.meter.v { width: 8px; height: 90px; display: flex; align-items: flex-end; }
+.meter.v .fill { width: 100%; transition: height 40ms linear; }
+.port { width: 150px; padding: 5px 10px; border-radius: 8px; background: #1b2030; border: 1px solid #323948; }
+.port.virtual-in { border-color: #a855f7; } .port.mic { border-color: #f59e0b; } .port.app { border-color: #3b82f6; } .port.physical-out { border-color: #22c55e; }
+.pname { font-size: 13px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.edge-label { position: absolute; background: #0f1115; border: 1px solid #323948; border-radius: 10px; padding: 1px 7px; font-size: 11px; pointer-events: all; cursor: ns-resize; }
+.matrix { border-collapse: separate; border-spacing: 4px; margin: 20px; }
+.matrix th.col { min-width: 110px; font-weight: 500; font-size: 13px; padding: 4px; }
+.matrix th.row { text-align: left; font-weight: 500; font-size: 13px; padding-right: 12px; min-width: 130px; }
+.cell { width: 56px; height: 40px; font-size: 12px; }
+.cell:hover { border-color: #60a5fa; }
+.cell.on { background: #2563eb; border-color: #60a5fa; }
+.strips { display: flex; gap: 24px; padding: 8px 16px; background: #171a21; border-top: 1px solid #262b36; overflow-x: auto; }
+.strips h4 { margin: 0 0 4px; font-size: 11px; color: #9ca3af; text-transform: uppercase; }
+.strips .row { display: flex; gap: 8px; }
+.strip { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "m f" "m d" "m b" "n n"; gap: 4px 8px; align-items: center; width: 130px; padding: 6px; background: #1b2030; border-radius: 8px; }
+.strip .meter { grid-area: m; } .strip .fader { grid-area: f; width: 100%; } .strip .db { grid-area: d; font-size: 11px; color: #9ca3af; }
+.strip .mute { grid-area: b; width: 28px; height: 24px; } .mute.on { background: #dc2626; border-color: #ef4444; }
+.strip .name { grid-area: n; font-size: 12px; }
+.error { background: #7f1d1d; border: 1px solid #ef4444; border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.hint { padding: 24px; color: #9ca3af; }
+.port.system { border-color: #14b8a6; }
+.picker { position: relative; }
+.picker > button { background: #232834; color: inherit; border: 1px solid #323948; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.menu { position: absolute; top: 36px; left: 0; z-index: 10; min-width: 240px; max-height: 320px; overflow: auto; background: #171a21; border: 1px solid #323948; border-radius: 8px; padding: 4px; display: flex; flex-direction: column; }
+.menu button { text-align: left; background: none; border: 0; color: inherit; padding: 6px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.menu button:hover:not(:disabled) { background: #232834; }
+.menu button:disabled { color: #6b7280; cursor: default; }
+.menu .empty { padding: 8px; font-size: 12px; color: #9ca3af; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4b5563; margin-right: 8px; }
+.dot.live { background: #22c55e; }
+.update { background: #14532d; border: 1px solid #22c55e; border-radius: 6px; padding: 3px 10px; font-size: 12px; display: inline-flex; gap: 8px; align-items: center; }
+.update button { background: #22c55e; color: #052e16; border: 0; border-radius: 4px; padding: 2px 8px; cursor: pointer; }

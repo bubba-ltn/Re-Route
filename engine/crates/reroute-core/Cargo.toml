@@ -1,0 +1,8 @@
+[package]
+name = "reroute-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rtrb = "0.3"
+serde = { version = "1", features = ["derive"] }

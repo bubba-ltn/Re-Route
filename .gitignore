@@ -1,0 +1,7 @@
+target/
+node_modules/
+dist/
+*.user
+.vs/
+app/src-tauri/gen/
+*.key

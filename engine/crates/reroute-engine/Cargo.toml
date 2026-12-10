@@ -1,0 +1,9 @@
+[package]
+name = "reroute-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+reroute-core = { path = "../reroute-core" }
+reroute-wasapi = { path = "../reroute-wasapi" }
+rtrb = "0.3"
