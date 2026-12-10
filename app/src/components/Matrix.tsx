@@ -3,6 +3,7 @@ import { inTauri } from "../engine";
 import { key, Node, useStore } from "../store";
 import { CreateChannel, CreateMix, MembersDialog, OutputDialog } from "./AddDialogs";
 import { FxPanel } from "./FxPanel";
+import { dbToPct, pctToDb } from "../levels";
 
 const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const isVirtual = (n: string) => /virtual|cable|vb-audio|voicemeeter|elgato/i.test(n);
@@ -81,7 +82,7 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
           <button className={(src.members ?? []).length ? "chip" : "chip dim"} title="Add or remove apps, inputs and channels" onClick={openMembers}>{summary(src, s.sources)}</button>
         </div>
         <button className={muted ? "spk off" : "spk"} title={muted ? "Unmute" : "Mute"} onClick={() => s.setSrcMute(src.id, !muted)}>{muted ? "🔇" : "🔊"}</button>
-        <input type="range" min={-60} max={12} step={0.5} value={s.srcGain[src.id] ?? 0} onChange={e => s.setSrcGain(src.id, +e.target.value)} title={`${(s.srcGain[src.id] ?? 0).toFixed(1)} dB`} />
+        <input type="range" min={0} max={100} step={1} value={dbToPct(s.srcGain[src.id] ?? 0)} onChange={e => s.setSrcGain(src.id, pctToDb(+e.target.value))} title={`${dbToPct(s.srcGain[src.id] ?? 0)}%`} />
         <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `source:${src.id}` ? null : `source:${src.id}`)}>〰</button>
         <button className="icon x" title="Remove channel" onClick={() => s.removeSource(src.id)}>×</button>
         <Level v={s.srcMeter[src.id] ?? 0} />
@@ -96,7 +97,7 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
         return (
           <div key={k.id} className={`cell on${m ? " muted" : ""}`}>
             <button className="spk" title={m ? "Unmute" : "Mute"} onClick={() => s.toggleXpMute(src.id, k.id)}>{m ? "🔇" : "🔊"}</button>
-            <input type="range" min={-60} max={12} step={0.5} value={db} onChange={e => s.setXp(src.id, k.id, +e.target.value)} title={`${db.toFixed(1)} dB`} />
+            <input type="range" min={0} max={100} step={1} value={dbToPct(db)} onChange={e => s.setXp(src.id, k.id, pctToDb(+e.target.value))} title={`${dbToPct(db)}%`} />
             <button className="icon x" title="Disconnect" onClick={() => s.disconnect(src.id, k.id)}>×</button>
           </div>
         );

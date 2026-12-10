@@ -1,3 +1,4 @@
+import { dbToPct } from "../levels";
 import { useEffect, useMemo } from "react";
 import {
   BaseEdge, Background, Connection, Edge, EdgeLabelRenderer, EdgeProps, getBezierPath, Handle,
@@ -31,7 +32,7 @@ function CableEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, tar
       <EdgeLabelRenderer>
         <div className="edge-label nodrag nopan" style={{ transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)` }}
           onWheel={e => setXp(data!.s, data!.k, Math.max(-60, Math.min(12, db - Math.sign(e.deltaY))))}>
-          {Math.round(db)} dB
+          {dbToPct(db)}%
         </div>
       </EdgeLabelRenderer>
     </>

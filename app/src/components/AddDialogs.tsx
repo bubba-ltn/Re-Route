@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AppInfo, Catalog, listApps, listCatalog } from "../engine";
 import { findVbCables } from "../cables";
+import { dbToPct, pctToDb } from "../levels";
 import { nameVbCable, addDefaultChannels, changeMixDevices, eligibleChannels, newChannel, newMix, setMembers, setMonitor, toggleMixDevice } from "../actions";
 import { Member, useStore } from "../store";
 
@@ -152,8 +153,8 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
       <input className="oname" value={node.name} onChange={e => st.patchNode("sink", id, { name: e.target.value })}
         onBlur={() => { if (cat) for (const c of findVbCables(cat)) if (devs.some(d => d.id === c.input.id)) void nameVbCable(c, node.name); }} />
       <label className="mvol">Volume
-        <input type="range" min={-60} max={12} step={0.5} value={gain} onChange={e => st.setSinkGain(id, +e.target.value)} title={`${gain.toFixed(1)} dB`} />
-        <span>{gain.toFixed(1)} dB</span>
+        <input type="range" min={0} max={100} step={1} value={dbToPct(gain)} onChange={e => st.setSinkGain(id, pctToDb(+e.target.value))} />
+        <span>{dbToPct(gain)}%</span>
       </label>
       <div className="tabs">
         <button className={tab === "out" ? "on" : ""} onClick={() => setTab("out")}>Audio output</button>
