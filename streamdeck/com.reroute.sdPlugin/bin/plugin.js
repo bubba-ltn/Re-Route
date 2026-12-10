@@ -6563,17 +6563,28 @@ var RerouteClient = class extends import_node_events.EventEmitter {
 // src/image.js
 var esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 var uri = (svg) => "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64");
-var meterColor = (l) => l > 0.95 ? "#ef4444" : l > 0.8 ? "#eab308" : "#22c55e";
-function keyImage({ name, volume, mute, level, big, sub, offline }) {
-  const bar = Math.round(Math.max(0, Math.min(1, level ?? 0)) * 104);
-  const dim = mute || offline;
+function lines(name, max) {
+  const words = String(name).split(/\s+/).filter(Boolean), out = [];
+  let cur = "";
+  for (const w of words) {
+    if (!cur) cur = w;
+    else if ((cur + " " + w).length <= max) cur += " " + w;
+    else {
+      out.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) out.push(cur);
+  return out.slice(0, 3).map((l) => l.length > max ? l.slice(0, max - 1) + "\u2026" : l);
+}
+function nameImage(name) {
+  const longest = Math.max(...String(name).split(/\s+/).map((w) => w.length), 1);
+  const size = longest <= 5 ? 34 : longest <= 7 ? 28 : longest <= 9 ? 23 : 19;
+  const max = Math.max(6, Math.floor(130 / (size * 0.58)));
+  const ls = lines(name, max), lh = size * 1.2, y0 = 72 - (ls.length - 1) * lh / 2 + size * 0.35;
   return uri(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
-  <rect width="144" height="144" rx="16" fill="${mute ? "#3a2124" : "#1b1d23"}"/>
-  <text x="68" y="30" font-family="Segoe UI, Arial" font-size="19" font-weight="600" fill="${dim ? "#9ca3af" : "#e5e7eb"}" text-anchor="middle">${esc(String(name ?? "?").slice(0, 11))}</text>
-  <text x="68" y="${big ? 92 : 88}" font-family="Segoe UI, Arial" font-size="${big ? 46 : 40}" font-weight="700" fill="${dim ? "#6b7280" : "#c084fc"}" text-anchor="middle">${esc(big ?? (offline ? "--" : volume + "%"))}</text>
-  <text x="68" y="122" font-family="Segoe UI, Arial" font-size="16" fill="${mute ? "#f87171" : "#9ca3af"}" text-anchor="middle">${esc(sub ?? (offline ? "Re-Route off" : mute ? "MUTED" : ""))}</text>
-  <rect x="124" y="20" width="10" height="104" rx="5" fill="#0f1013"/>
-  <rect x="124" y="${124 - bar}" width="10" height="${bar}" rx="5" fill="${mute ? "#6b7280" : meterColor(level ?? 0)}"/>
+  <rect width="144" height="144" rx="16" fill="#1b1d23"/>
+  ${ls.map((l, i) => `<text x="72" y="${(y0 + i * lh).toFixed(1)}" font-family="Segoe UI, Arial" font-size="${size}" font-weight="600" fill="#e5e7eb" text-anchor="middle">${esc(l)}</text>`).join("\n  ")}
 </svg>`);
 }
 
@@ -6587,7 +6598,6 @@ var Base = class extends SingletonAction {
     super();
     rr.on("state", () => this.draw());
     rr.on("connection", () => this.draw());
-    rr.on("meters", () => this.drawMeters());
   }
   cfg = /* @__PURE__ */ new Map();
   // settings per button, kept here so redraws never wait on Stream Deck
@@ -6609,13 +6619,6 @@ var Base = class extends SingletonAction {
     for (const a of this.actions) this.render(a, this.cfg.get(a.id)).catch(() => {
     });
   }
-  /** Levels move constantly: redraw at most ~8 times a second. */
-  drawMeters() {
-    const t = Date.now();
-    if (t - (this.lastMeter ?? 0) < 120) return;
-    this.lastMeter = t;
-    this.draw();
-  }
   async render() {
   }
   async fail(ev, e) {
@@ -6630,11 +6633,9 @@ async function sendLists() {
 var Volume = class extends Base {
   manifestId = "com.reroute.streamdeck.volume";
   async render(a, s) {
-    const item = rr.find(s), off = !rr.connected || !item;
-    if (a.isDial()) {
-      return a.setFeedback({ title: item?.name ?? (rr.connected ? "Pick an output" : "Re-Route off"), value: off ? "--" : item.mute ? "MUTED" : `${item.volume}%`, indicator: { value: off ? 0 : item.volume } });
-    }
-    return a.setImage(keyImage({ name: item?.name ?? (s?.ref ?? "Choose\u2026"), volume: item?.volume, mute: item?.mute, level: rr.level(s, item), offline: off }));
+    const item = rr.find(s), name = item?.name ?? (rr.connected ? "Choose\u2026" : "Re-Route off");
+    if (a.isDial()) return a.setFeedback({ title: name, value: "", indicator: { value: 0, enabled: false } });
+    return a.setImage(nameImage(name));
   }
   async onKeyDown(ev) {
     await this.toggle(ev);
@@ -6668,8 +6669,8 @@ var Step = class extends Base {
     this.sign = sign;
   }
   async render(a, s) {
-    const item = rr.find(s), off = !rr.connected || !item, st = stepOf(s);
-    return a.setImage(keyImage({ name: item?.name ?? (s?.ref ?? "Choose\u2026"), volume: item?.volume, mute: item?.mute, level: rr.level(s, item), offline: off, big: off ? void 0 : `${this.sign > 0 ? "+" : "\u2212"}${st}`, sub: off ? void 0 : `${item.volume}%` }));
+    const item = rr.find(s);
+    return a.setImage(nameImage(item?.name ?? (rr.connected ? "Choose\u2026" : "Re-Route off")));
   }
   async onKeyDown(ev) {
     const s = ev.payload.settings, item = rr.find(s);
@@ -6695,8 +6696,8 @@ var VolumeDown = class extends Step {
 var Monitor = class extends Base {
   manifestId = "com.reroute.streamdeck.monitor";
   async render(a, s) {
-    const item = rr.find({ kind: "output", ref: s?.ref }), off = !rr.connected || !item, on = !!item?.monitored;
-    return a.setImage(keyImage({ name: item?.name ?? (s?.ref ?? "Choose\u2026"), big: off ? void 0 : on ? "ON" : "OFF", sub: off ? void 0 : "monitor", mute: false, level: on ? rr.level({ kind: "output" }, item) : 0, offline: off, volume: item?.volume }));
+    const item = rr.find({ kind: "output", ref: s?.ref });
+    return a.setImage(nameImage(item?.name ?? (rr.connected ? "Choose\u2026" : "Re-Route off")));
   }
   async onKeyDown(ev) {
     const s = ev.payload.settings, item = rr.find({ kind: "output", ref: s?.ref });

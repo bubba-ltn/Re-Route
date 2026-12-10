@@ -1,17 +1,27 @@
-// Key images are SVGs drawn on the fly: name, volume %, a live level bar and a mute state.
+// Key images are SVGs drawn on the fly: just the name of the output or channel.
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const uri = svg => "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64");
-const meterColor = l => (l > 0.95 ? "#ef4444" : l > 0.8 ? "#eab308" : "#22c55e");
 
-export function keyImage({ name, volume, mute, level, big, sub, offline }) {
-  const bar = Math.round(Math.max(0, Math.min(1, level ?? 0)) * 104);
-  const dim = mute || offline;
+/** Split a name over up to three lines of at most `max` characters, breaking at spaces where possible. */
+function lines(name, max) {
+  const words = String(name).split(/\s+/).filter(Boolean), out = [];
+  let cur = "";
+  for (const w of words) {
+    if (!cur) cur = w;
+    else if ((cur + " " + w).length <= max) cur += " " + w;
+    else { out.push(cur); cur = w; }
+  }
+  if (cur) out.push(cur);
+  return out.slice(0, 3).map(l => (l.length > max ? l.slice(0, max - 1) + "…" : l));
+}
+
+export function nameImage(name) {
+  const longest = Math.max(...String(name).split(/\s+/).map(w => w.length), 1);
+  const size = longest <= 5 ? 34 : longest <= 7 ? 28 : longest <= 9 ? 23 : 19;
+  const max = Math.max(6, Math.floor(130 / (size * 0.58)));
+  const ls = lines(name, max), lh = size * 1.2, y0 = 72 - ((ls.length - 1) * lh) / 2 + size * 0.35;
   return uri(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
-  <rect width="144" height="144" rx="16" fill="${mute ? "#3a2124" : "#1b1d23"}"/>
-  <text x="68" y="30" font-family="Segoe UI, Arial" font-size="19" font-weight="600" fill="${dim ? "#9ca3af" : "#e5e7eb"}" text-anchor="middle">${esc(String(name ?? "?").slice(0, 11))}</text>
-  <text x="68" y="${big ? 92 : 88}" font-family="Segoe UI, Arial" font-size="${big ? 46 : 40}" font-weight="700" fill="${dim ? "#6b7280" : "#c084fc"}" text-anchor="middle">${esc(big ?? (offline ? "--" : volume + "%"))}</text>
-  <text x="68" y="122" font-family="Segoe UI, Arial" font-size="16" fill="${mute ? "#f87171" : "#9ca3af"}" text-anchor="middle">${esc(sub ?? (offline ? "Re-Route off" : mute ? "MUTED" : ""))}</text>
-  <rect x="124" y="20" width="10" height="104" rx="5" fill="#0f1013"/>
-  <rect x="124" y="${124 - bar}" width="10" height="${bar}" rx="5" fill="${mute ? "#6b7280" : meterColor(level ?? 0)}"/>
+  <rect width="144" height="144" rx="16" fill="#1b1d23"/>
+  ${ls.map((l, i) => `<text x="72" y="${(y0 + i * lh).toFixed(1)}" font-family="Segoe UI, Arial" font-size="${size}" font-weight="600" fill="#e5e7eb" text-anchor="middle">${esc(l)}</text>`).join("\n  ")}
 </svg>`);
 }

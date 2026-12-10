@@ -42,14 +42,14 @@ const svgOf = ctx => { const m = [...got].reverse().find(g => g.event === "setIm
 const results = {};
 const key = svgOf("KEY1");
 results["register sent"] = got.some(g => g.event === "registerPlugin");
-results["key image shows name and 50%"] = !!key && key.includes(name.slice(0, 11)) && key.includes(">50%<");
-results["dial feedback shows 50%"] = got.some(g => g.event === "setFeedback" && g.context === "DIAL1" && g.payload.value === "50%");
-results["volume-up key shows +5"] = !!svgOf("UP1") && svgOf("UP1").includes("+5");
+const onlyName = svg => !!svg && (svg.match(/<text/g) || []).length === name.split(" ").length && !svg.includes("%") && !svg.includes("<rect x=\"124\"");
+results["key image shows just the name"] = !!key && key.includes(name.split(" ")[0]) && onlyName(key);
+results["dial shows just the name"] = got.some(g => g.event === "setFeedback" && g.context === "DIAL1" && g.payload.title === name && g.payload.value === "");
+results["volume-up key shows just the name"] = onlyName(svgOf("UP1"));
 
 send({ event: "keyDown", action: "com.reroute.streamdeck.volume", context: "KEY1", ...base, payload: { ...base.payload, controller: "Keypad" } });
 await sleep(800);
 results["key press mutes the output"] = (await out()).mute === true;
-results["key image shows MUTED"] = !!svgOf("KEY1") && svgOf("KEY1").includes("MUTED");
 send({ event: "keyDown", action: "com.reroute.streamdeck.volume", context: "KEY1", ...base, payload: { ...base.payload, controller: "Keypad" } });
 await sleep(500);
 send({ event: "dialRotate", action: "com.reroute.streamdeck.volume", context: "DIAL1", ...base, payload: { ...base.payload, controller: "Encoder", pressed: false, ticks: 2 } });

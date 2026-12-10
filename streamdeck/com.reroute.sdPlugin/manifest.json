@@ -19,7 +19,7 @@
       "Name": "Volume",
       "UUID": "com.reroute.streamdeck.volume",
       "Icon": "imgs/volume",
-      "Tooltip": "Shows an output or channel's volume with a live meter. Press to mute; on a dial, turn to change the volume.",
+      "Tooltip": "Shows the name of an output or channel. Press to mute; on a dial, turn to change the volume.",
       "Controllers": ["Keypad", "Encoder"],
       "Encoder": { "layout": "$B1", "TriggerDescription": { "Rotate": "Volume", "Push": "Mute", "Touch": "Mute" } },
       "States": [{ "Image": "imgs/volume-key", "ShowTitle": false }]
