@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { DriverInfo, driverInstall, driverStatus, inTauri } from "../engine";
+import { DriverInfo, driverInstall, driverStatus, inTauri, listCatalog } from "../engine";
+import { findVbCables } from "../cables";
 
 /** Offers to install the Re-Route virtual audio devices (System, Game, Stream Mic, ...) when they're missing. */
 export function DriverBanner() {
@@ -7,11 +8,13 @@ export function DriverBanner() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [vb, setVb] = useState<number | null>(null);
 
   useEffect(() => {
     if (!inTauri) return;
     const poll = () => driverStatus().then(setInfo).catch(() => {});
     poll();
+    listCatalog().then(c => setVb(findVbCables(c).length)).catch(() => {});
     const t = setInterval(poll, 5000);
     return () => clearInterval(t);
   }, []);
@@ -43,6 +46,9 @@ export function DriverBanner() {
         {err && <em> {err}</em>}
       </span>
     );
+  }
+  if (info.state === "notInstalled" && !info.packageAvailable && vb === 0) {
+    return <span className="driver">No virtual cables found. Install VB-CABLE from vb-audio.com/Cable, then restart Re-Route.</span>;
   }
   return null;
 }

@@ -32,3 +32,35 @@ export function findCables(cat: Catalog): CableMap | null {
   }
   return Object.keys(channels).length === 0 && mixes.length === 0 ? null : { channels, mixes };
 }
+
+// ---- VB-Audio's virtual cables (CABLE, CABLE-A ... CABLE-D): signed by VB-Audio, installed by the user ----
+export interface VbCable {
+  /** "" for the base VB-CABLE, otherwise "A".."D" */
+  letter: string;
+  /** Apps play into this (Windows "playback" device). */
+  input: DeviceDto;
+  /** Apps record from this; Re-Route also reads here to hear what was played into the input. */
+  output: DeviceDto;
+}
+
+/** Installed VB cables, ordered base, A, B, C, D. Ignores the "16ch" variants. Empty when none are installed. */
+export function findVbCables(cat: Catalog): VbCable[] {
+  const re = (dir: string) => new RegExp(`^CABLE(?:-([A-D]))? ${dir} \\(VB-Audio Virtual Cable(?: [A-D])?\\)`, "i");
+  const out: VbCable[] = [];
+  for (const r of cat.renders) {
+    const m = r.name.match(re("Input"));
+    if (!m) continue;
+    const letter = (m[1] ?? "").toUpperCase();
+    const o = cat.captures.find(c => c.name.match(re("Output"))?.[1]?.toUpperCase() === (letter || undefined) || (!letter && /^CABLE Output \(VB-Audio Virtual Cable\)/i.test(c.name)));
+    if (o) out.push({ letter, input: r, output: o });
+  }
+  return out.sort((a, b) => a.letter.localeCompare(b.letter));
+}
+
+/** First-run plan for VB cables: which default channel each cable feeds, and which one is the "Stream Mic" output. */
+export function planVbCables(cables: VbCable[]): { channels: { name: string; cable: VbCable }[]; mic?: VbCable } {
+  const order = ["Game", "Music", "Browser"];
+  const list = [...cables];
+  const mic = list.length >= 2 ? list.pop() : undefined; // keep one cable free for the virtual mic once there are two or more
+  return { channels: list.slice(0, order.length).map((cable, i) => ({ name: order[i], cable })), mic };
+}

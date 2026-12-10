@@ -1,6 +1,6 @@
 import { Catalog, inTauri, loadLayout, saveLayout } from "./engine";
 import { addDefaultChannels, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
-import { findCables } from "./cables";
+import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
@@ -12,6 +12,8 @@ interface Layout {
   defaultsAdded: boolean;
   /** The driver's cables have been attached (default channels read their cables; Stream Mic/Aux Mic outputs exist). */
   driverBound?: boolean;
+  /** VB-Audio cables have been attached once (default channels read their cables; Stream Mic output exists). */
+  vbBound?: boolean;
   channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean }[];
   mixes: { uid: string; name: string; device: { id: string; name: string } | null; gain: number; mute: boolean }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
@@ -23,7 +25,7 @@ const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.
 
 function snapshot(defaultsAdded: boolean): Layout {
   const st = useStore.getState();
-  const L: Layout = { v: 3, defaultsAdded, driverBound, channels: [], mixes: [], cables: [] };
+  const L: Layout = { v: 3, defaultsAdded, driverBound, vbBound, channels: [], mixes: [], cables: [] };
   const chUid = new Map<number, string>(), mixUid = new Map<number, string>();
   for (const n of st.sources) {
     const members = (n.members ?? []).map(m => (m.type === "input" ? { type: "input" as const, kind: m.kind, key: m.key, name: m.name } : { type: "channel" as const, uid: m.uid }));
@@ -65,6 +67,7 @@ function migrateV1(old: any): Layout {
 
 let defaultsAdded = false;
 let driverBound = false;
+let vbBound = false;
 let needsSave = false;
 let restoring: Promise<void> | null = null;
 
@@ -85,6 +88,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
     else {
       defaultsAdded = L.defaultsAdded;
       driverBound = !!L.driverBound;
+      vbBound = !!L.vbBound;
       const cap = new Set(cat.captures.map(d => d.id)), ren = new Set(cat.renders.map(d => d.id));
       const st = useStore.getState();
       const byUid = new Map<string, number>(), mixByUid = new Map<string, number>();
@@ -143,6 +147,25 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         }
       }
       driverBound = true;
+      needsSave = true;
+    }
+
+    // No Re-Route driver: attach VB-Audio cables (once) so the default channels work with real Windows devices.
+    const vb = findVbCables(cat);
+    if (!cables && vb.length && !vbBound) {
+      const st = useStore.getState();
+      const plan = planVbCables(vb);
+      const tag = (c: { letter: string }) => (c.letter ? `CABLE-${c.letter}` : "CABLE");
+      for (const { name, cable } of plan.channels) {
+        const ch = st.sources.find(n => n.name.toLowerCase() === name.toLowerCase());
+        if (ch && (ch.members ?? []).length === 0) {
+          await setMembers(ch.id, [{ type: "input", kind: "mic", key: cable.output.id, name: `${name} (${tag(cable)})` }]).catch(e => useStore.setState({ error: String(e) }));
+        }
+      }
+      if (plan.mic && !st.sinks.some(n => n.device?.id === plan.mic!.input.id)) {
+        await newMix("Stream Mic", plan.mic.input).catch(e => useStore.setState({ error: String(e) }));
+      }
+      vbBound = true;
       needsSave = true;
     }
   })();
