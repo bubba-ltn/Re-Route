@@ -9,6 +9,8 @@ import { addAppSource, initEngine, inTauri, listApps, onMeters } from "./engine"
 import "./styles.css";
 
 function App() {
+  const [version, setVersion] = useState("");
+  useEffect(() => { if (inTauri) import("@tauri-apps/api/app").then(m => m.getVersion()).then(setVersion); }, []);
   const [view, setView] = useState<"cables" | "matrix">("cables");
   const { error, clearError, setTopology, setMeters } = useStore();
   const empty = useStore(s => s.sources.length === 0);
@@ -58,7 +60,7 @@ function App() {
         </nav>
         <UpdateBanner />
         {error && <span className="error" onClick={clearError} title="Click to dismiss">⚠ {error}</span>}
-        <span className="badge">{inTauri ? "live engine" : "demo (mock meters)"}</span>
+        <span className="badge">{inTauri ? `live engine · v${version}` : "demo (mock meters)"}</span>
       </header>
       <main>{empty && inTauri ? <p className="hint">Loading devices…</p> : view === "cables" ? <Canvas /> : <Matrix />}</main>
       <Strips />
