@@ -37,7 +37,7 @@ export function stripImage({ name, volume, mute, level }) {
   const max = Math.floor(192 / (size * 0.56));
   const shown = n.length > max ? n.slice(0, max - 1) + "…" : n;
   const pct = volume === undefined || volume === null ? "" : `<text x="100" y="37" font-family="Segoe UI, Arial" font-size="36" font-weight="700" fill="${mute ? "#fecaca" : "#c4b5fd"}" text-anchor="middle">${esc(volume)}%</text>`;
-  return uri(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 200 100" preserveAspectRatio="none">
+  return uri(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 200 100">
   <rect x="0" y="0" width="200" height="100" fill="${mute ? "#b91c1c" : "#1b1d23"}"/>
   ${pct}
   <text x="100" y="${(68 + size * 0.12).toFixed(1)}" font-family="Segoe UI, Arial" font-size="${size}" font-weight="700" fill="#ffffff" text-anchor="middle">${esc(shown)}</text>
