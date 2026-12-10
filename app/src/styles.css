@@ -131,3 +131,13 @@ main { background: #1a1b1f; }
 .driver button { background: #3b82f6; color: #fff; border: 0; border-radius: 4px; padding: 2px 8px; cursor: pointer; }
 .driver.ok button { background: #22c55e; color: #052e16; }
 .driver em { font-style: normal; color: #fca5a5; }
+.oname { width: 100%; box-sizing: border-box; font-size: 15px; font-weight: 600; background: #14161b; border: 1px solid #323948; border-radius: 6px; padding: 8px 10px; color: inherit; }
+.mvol { display: flex; gap: 10px; align-items: center; font-size: 12px; color: #9ca3af; margin: 12px 0 4px; }
+.mvol input { flex: 1; } .mvol span { width: 64px; text-align: right; }
+.tabs { display: flex; gap: 6px; margin-top: 10px; border-bottom: 1px solid #262b36; }
+.tabs button { background: none; border: 0; color: #9ca3af; padding: 6px 10px; cursor: pointer; border-bottom: 2px solid transparent; }
+.tabs button.on { color: #fff; border-bottom-color: #c084fc; }
+.mnote { font-size: 12px; color: #9ca3af; margin: 6px 10px; }
+.mfoot { display: flex; justify-content: space-between; margin-top: 16px; }
+.mfoot .danger { background: none; border: 1px solid #7f1d1d; color: #fca5a5; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.mfoot .primary { background: #c084fc; color: #2e1065; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-weight: 600; }

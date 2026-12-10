@@ -40,6 +40,9 @@ interface State {
   sinkMeter: Record<number, number>;
   fx: Record<string, FxSlot[]>; // "source:3" / "sink:1" -> insert chain
   error: string | null;
+  /** The one output you listen to on a monitor device. `id` is the hidden engine output that mirrors it. */
+  monitor: { target: string | null; device: Device | null; id: number | null };
+  setMonitorState: (m: Partial<State["monitor"]>) => void;
 
   addSource: (n: Node) => void;
   addSink: (n: Node) => void;
@@ -86,6 +89,8 @@ export const useStore = create<State>((set, get) => {
     sinks: inTauri ? [] : demoSinks,
     xp: inTauri ? {} : { [key(3, 0)]: 0, [key(1, 0)]: -6, [key(4, 1)]: 0 },
     xpMute: {}, waiting: {}, srcGain: {}, srcMute: {}, sinkGain: {}, sinkMute: {}, srcMeter: {}, sinkMeter: {}, fx: {}, error: null,
+    monitor: { target: null, device: null, id: null },
+    setMonitorState: m => set(st => ({ monitor: { ...st.monitor, ...m } })),
 
     clearError: () => set({ error: null }),
     addSource: n => set(st => (st.sources.some(x => x.id === n.id) ? {} : { sources: [...st.sources, n] })),

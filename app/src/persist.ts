@@ -1,5 +1,5 @@
 import { Catalog, inTauri, loadLayout, saveLayout } from "./engine";
-import { addDefaultChannels, newChannel, newMix, setMembers, syncMembers } from "./actions";
+import { addDefaultChannels, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
 import { findCables } from "./cables";
 import { Member, useStore } from "./store";
 
@@ -15,6 +15,8 @@ interface Layout {
   channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean }[];
   mixes: { uid: string; name: string; device: { id: string; name: string } | null; gain: number; mute: boolean }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
+  /** Which output is monitored, and on which device. */
+  monitor?: { target: string | null; device: { id: string; name: string } | null };
 }
 
 const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -37,6 +39,7 @@ function snapshot(defaultsAdded: boolean): Layout {
     const ch = chUid.get(s), mix = mixUid.get(k);
     if (ch && mix) L.cables.push({ ch, mix, db, mute: !!st.xpMute[kk] });
   }
+  L.monitor = { target: st.monitor.target, device: st.monitor.device };
   return L;
 }
 
@@ -110,6 +113,9 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         if (m.gain !== 0) st.setSinkGain(n.id, m.gain);
         if (m.mute) st.setSinkMute(n.id, true);
       }
+      // 3b. the monitor (headphones) output, if its device is present
+      if (L.monitor?.target && L.monitor.device && ren.has(L.monitor.device.id)) await setMonitor(L.monitor.target, L.monitor.device).catch(() => {});
+      else if (L.monitor?.device) useStore.getState().setMonitorState({ device: L.monitor.device });
       // 4. cables
       for (const c of L.cables) {
         const s = byUid.get(c.ch), k = mixByUid.get(c.mix);
@@ -117,6 +123,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         st.connect(s, k, c.db);
         if (c.mute) st.toggleXpMute(s, k);
       }
+      syncMonitor();
     }
     if (!defaultsAdded) { await addDefaultChannels(); defaultsAdded = true; needsSave = true; }
 
@@ -155,7 +162,7 @@ export function startAutosave(): () => void {
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
     if (s.sources === prev.sources && s.sinks === prev.sinks && s.xp === prev.xp && s.xpMute === prev.xpMute &&
-        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute) return;
+        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute && s.monitor.target === prev.monitor.target && s.monitor.device === prev.monitor.device) return;
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });

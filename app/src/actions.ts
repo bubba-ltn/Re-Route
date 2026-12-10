@@ -1,4 +1,4 @@
-import { createChannel, createInput, createMix, inTauri, setChannelMembers, setMixDevice } from "./engine";
+import { createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setMixDevice } from "./engine";
 import { Device, Member, Node, useStore, uuid } from "./store";
 
 export const DEFAULT_CHANNELS = ["System", "Browser", "Stream", "Music", "Game", "AUX"];
@@ -55,6 +55,55 @@ export async function changeMixDevice(id: number, device: Device | null) {
   useStore.getState().patchNode("sink", id, { device, missing: false });
 }
 
+// ---- monitor: one output at a time is mirrored to a monitor device (headphones) ----
+
+/** Make the hidden monitor output match the monitored output's cables and level. Cheap; safe to call often. */
+export function syncMonitor() {
+  const st = useStore.getState();
+  const { target, id } = st.monitor;
+  if (id === null) return;
+  const node = target ? st.sinks.find(n => n.uid === target) : undefined;
+  if (!node) { void setMonitor(null); return; }
+  const want = new Map<number, number>();
+  for (const [kk, db] of Object.entries(st.xp)) {
+    const [s, k] = kk.split(":").map(Number);
+    if (k === node.id) want.set(s, st.xpMute[kk] ? -90 : db);
+  }
+  for (const kk of Object.keys(st.xp)) {
+    const [s, k] = kk.split(":").map(Number);
+    if (k === id && !want.has(s)) st.disconnect(s, id);
+  }
+  for (const [s, db] of want) {
+    if (st.xp[`${s}:${id}`] !== db) st.connect(s, id, db);
+  }
+  const g = st.sinkGain[node.id] ?? 0, m = !!st.sinkMute[node.id];
+  if ((st.sinkGain[id] ?? 0) !== g) st.setSinkGain(id, g);
+  if (!!st.sinkMute[id] !== m) st.setSinkMute(id, m);
+}
+
+/** Monitor `target` (an output's uid) on `device`; null target = stop monitoring. Only one output is monitored at a time. */
+export async function setMonitor(target: string | null, device?: Device | null) {
+  const st = useStore.getState();
+  const dev = device === undefined ? st.monitor.device : device;
+  let id = st.monitor.id;
+  if (target === null || !dev) {
+    if (id !== null) {
+      for (const kk of Object.keys(st.xp)) { const [s, k] = kk.split(":").map(Number); if (k === id) st.disconnect(s, id); }
+      st.setMonitorState({ target: null, id: null, device: dev ?? null });
+      if (inTauri) await removeMix(id).catch(() => {});
+    } else st.setMonitorState({ target: null, device: dev ?? null });
+    return;
+  }
+  if (id === null) {
+    id = inTauri ? await createMix(dev.id) : demoId++;
+    st.setMonitorState({ target, device: dev, id });
+  } else {
+    if (st.monitor.device?.id !== dev.id && inTauri) await setMixDevice(id, dev.id);
+    st.setMonitorState({ target, device: dev });
+  }
+  syncMonitor();
+}
+
 /** Add any of the default channels (System, Browser, Stream, Music, Game, AUX) that aren't there yet. */
 export async function addDefaultChannels() {
   const have = new Set(useStore.getState().sources.map(n => n.name.toLowerCase()));
@@ -75,3 +124,9 @@ export function eligibleChannels(id: number): Node[] {
   };
   return sources.filter(n => n.id !== id && !contains(n, me.uid));
 }
+
+// Keep the monitor mirror current as cables/levels/outputs change.
+useStore.subscribe((s, p) => {
+  if (s.monitor.id === null) return;
+  if (s.xp !== p.xp || s.xpMute !== p.xpMute || s.sinkGain !== p.sinkGain || s.sinkMute !== p.sinkMute || s.sinks !== p.sinks) syncMonitor();
+});

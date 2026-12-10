@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AppInfo, Catalog, listApps, listCatalog } from "../engine";
-import { addDefaultChannels, changeMixDevice, eligibleChannels, newChannel, newMix, setMembers } from "../actions";
+import { addDefaultChannels, changeMixDevice, eligibleChannels, newChannel, newMix, setMembers, setMonitor } from "../actions";
 import { Member, useStore } from "../store";
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -130,19 +130,53 @@ export function CreateMix({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Change which device an existing output plays to. */
-export function DeviceDialog({ id, onClose }: { id: number; onClose: () => void }) {
+/** Open an output: rename it, set its volume, choose the physical device it plays to, and choose whether it is the one you monitor. */
+export function OutputDialog({ id, onClose }: { id: number; onClose: () => void }) {
   const node = useStore(s => s.sinks.find(n => n.id === id));
+  const st = useStore();
+  const [tab, setTab] = useState<"out" | "mon">("out");
   const [cat, setCat] = useState<Catalog | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { listCatalog().then(setCat).catch(e => setErr(String(e))); }, []);
   if (!node) return null;
-  const pick = (d: { id: string; name: string } | null) => changeMixDevice(id, d).then(onClose).catch(e => setErr(String(e)));
+  const gain = st.sinkGain[id] ?? 0;
+  const monitored = st.monitor.target === node.uid;
+  const monitoredOther = st.monitor.target && !monitored ? st.sinks.find(n => n.uid === st.monitor.target)?.name : null;
+  const fail = (e: unknown) => setErr(String(e));
+  const pickOut = (d: { id: string; name: string } | null) => changeMixDevice(id, d).catch(fail);
   return (
-    <Modal title={`${node.name} plays to`} onClose={onClose}>
+    <Modal title="Output" onClose={onClose}>
       {err && <div className="merr">{err}</div>}
-      <button className="mitem" disabled={!node.device} onClick={() => pick(null)}>◌ No physical output <small>(virtual only)</small></button>
-      {cat?.renders.map(d => <button key={d.id} className="mitem" disabled={node.device?.id === d.id} onClick={() => pick(d)}>🔈 {d.name}{node.device?.id === d.id && <em> current</em>}</button>)}
+      <input className="oname" value={node.name} onChange={e => st.patchNode("sink", id, { name: e.target.value })} />
+      <label className="mvol">Volume
+        <input type="range" min={-60} max={12} step={0.5} value={gain} onChange={e => st.setSinkGain(id, +e.target.value)} title={`${gain.toFixed(1)} dB`} />
+        <span>{gain.toFixed(1)} dB</span>
+      </label>
+      <div className="tabs">
+        <button className={tab === "out" ? "on" : ""} onClick={() => setTab("out")}>Audio output</button>
+        <button className={tab === "mon" ? "on" : ""} onClick={() => setTab("mon")}>Monitor{monitored ? " 🎧" : ""}</button>
+      </div>
+      {tab === "out" && (
+        <>
+          <h4>Plays to <small>a virtual output can be sent to any physical output</small></h4>
+          <button className="mitem" disabled={!node.device} onClick={() => pickOut(null)}>◌ No physical output <small>(virtual only)</small></button>
+          {cat?.renders.map(d => <button key={d.id} className="mitem" disabled={node.device?.id === d.id} onClick={() => pickOut(d)}>🔈 {d.name}{node.device?.id === d.id && <em> current</em>}</button>)}
+        </>
+      )}
+      {tab === "mon" && (
+        <>
+          <h4>Monitor <small>only one output is monitored at a time</small></h4>
+          <button className="mitem" disabled={!monitored} onClick={() => setMonitor(null).catch(fail)}>{monitored ? "◌ Stop monitoring this output" : "◌ Not monitored"}</button>
+          {monitoredOther && <p className="mnote">Currently monitoring <b>{monitoredOther}</b>. Choosing a device below moves monitoring here.</p>}
+          <h4>Listen on</h4>
+          {cat?.renders.map(d => (
+            <button key={d.id} className="mitem" disabled={monitored && st.monitor.device?.id === d.id} onClick={() => setMonitor(node.uid, d).catch(fail)}>
+              🎧 {d.name}{monitored && st.monitor.device?.id === d.id && <em> monitoring</em>}
+            </button>
+          ))}
+        </>
+      )}
+      <div className="mfoot"><button className="danger" onClick={() => { st.removeSink(id); onClose(); }}>Delete output</button><button className="primary" onClick={onClose}>Close</button></div>
     </Modal>
   );
 }

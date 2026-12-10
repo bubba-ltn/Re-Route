@@ -47,10 +47,10 @@ function Inner() {
     ...sources.map((n, i) => ({ id: `s${n.id}`, type: "port", position: { x: 40, y: 20 + i * 64 }, draggable: true, data: { side: "src" as const, id: n.id, name: n.name, kind: n.kind } })),
     ...sinks.map((n, i) => ({ id: `k${n.id}`, type: "port", position: { x: 620, y: 20 + i * 64 }, draggable: true, data: { side: "sink" as const, id: n.id, name: n.name, kind: n.kind } })),
   ], [sources, sinks]);
-  const edges = useMemo<Edge[]>(() => Object.keys(xp).map(k => {
+  const edges = useMemo<Edge[]>(() => Object.keys(xp).filter(k => sinks.some(n => n.id === +k.split(":")[1])).map(k => {
     const [s, t] = k.split(":").map(Number);
     return { id: `e${k}`, source: `s${s}`, target: `k${t}`, type: "cable", data: { s, k: t } };
-  }), [xp]);
+  }), [xp, sinks]);
 
   const rf = useReactFlow();
   const count = sources.length + sinks.length;

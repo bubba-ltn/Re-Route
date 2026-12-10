@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { inTauri } from "../engine";
 import { key, Node, useStore } from "../store";
-import { CreateChannel, CreateMix, DeviceDialog, MembersDialog } from "./AddDialogs";
+import { CreateChannel, CreateMix, MembersDialog, OutputDialog } from "./AddDialogs";
 import { FxPanel } from "./FxPanel";
 
 const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
@@ -36,13 +36,13 @@ export function Matrix() {
       {s.sources.length === 0 && s.sinks.length === 0 && (
         <p className="wl-hint">Create a <b>channel</b> and put apps, inputs or other channels in it, then create an <b>output</b>, and click where they cross to connect them.</p>
       )}
-      <div className="wl-grid" style={{ gridTemplateColumns: `360px repeat(${cols}, 250px) 64px` }}>
+      <div className="wl-grid" style={{ gridTemplateColumns: `360px ${"250px ".repeat(cols)}64px` }}>
         <div />
         {s.sinks.map(k => (
           <div key={k.id} className="colhead">
             <Avatar node={k} />
             <div className="ct">
-              <div className="nm" title={k.name}>{k.name}</div>
+              <div className="nm" title={k.name}>{s.monitor.target === k.uid && <span title="Monitored">🎧 </span>}{k.name}</div>
               <button className={k.device ? (k.missing ? "chip bad" : "chip") : "chip dim"} title="Change the output device" onClick={() => setDialog({ t: "device", id: k.id })}>
                 {k.device ? (k.missing ? `${k.device.name} (not found)` : k.device.name) : "Virtual only · choose device"}
               </button>
@@ -63,7 +63,7 @@ export function Matrix() {
       {dialog?.t === "channel" && <CreateChannel onClose={() => setDialog(null)} onCreated={id => setDialog({ t: "members", id })} />}
       {dialog?.t === "members" && <MembersDialog id={dialog.id} onClose={() => setDialog(null)} />}
       {dialog?.t === "mix" && <CreateMix onClose={() => setDialog(null)} />}
-      {dialog?.t === "device" && <DeviceDialog id={dialog.id} onClose={() => setDialog(null)} />}
+      {dialog?.t === "device" && <OutputDialog id={dialog.id} onClose={() => setDialog(null)} />}
       {!inTauri && <div className="wl-demo">Demo data (no engine)</div>}
     </div>
   );
