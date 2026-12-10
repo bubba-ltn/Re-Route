@@ -57,10 +57,10 @@ export function findVbCables(cat: Catalog): VbCable[] {
   return out.sort((a, b) => a.letter.localeCompare(b.letter));
 }
 
-/** Which default channel each VB cable feeds (fixed by cable, so it doesn't depend on which others are installed). */
-export const VB_CHANNEL_FOR: Record<string, string> = { "": "System", A: "Game", B: "Browser", C: "Music", D: "AUX" };
+/** The output each VB cable carries (fixed by cable, so it doesn't depend on which others are installed). */
+export const VB_MIX_FOR: Record<string, string> = { "": "Personal Mix", A: "Headphone Mix", B: "System", C: "HDMI Mix", D: "AUX" };
 
-/** First-run plan for VB cables: the default channel each installed cable feeds. */
-export function planVbCables(cables: VbCable[]): { channels: { name: string; cable: VbCable }[]; mic?: VbCable } {
-  return { channels: cables.flatMap(cable => (VB_CHANNEL_FOR[cable.letter] ? [{ name: VB_CHANNEL_FOR[cable.letter], cable }] : [])) };
+/** First-run plan for VB cables: an output per installed cable. Re-Route plays the mix into the cable's Input; other apps record its Output. */
+export function planVbCables(cables: VbCable[]): { mixes: { name: string; cable: VbCable }[] } {
+  return { mixes: cables.flatMap(cable => (VB_MIX_FOR[cable.letter] ? [{ name: VB_MIX_FOR[cable.letter], cable }] : [])) };
 }

@@ -12,7 +12,7 @@ interface Layout {
   defaultsAdded: boolean;
   /** The driver's cables have been attached (default channels read their cables; Stream Mic/Aux Mic outputs exist). */
   driverBound?: boolean;
-  /** VB-Audio cables have been attached once (default channels read their cables; Stream Mic output exists). */
+  /** VB-Audio cables have been attached once (one output per cable). */
   vbBound?: boolean;
   channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean }[];
   mixes: { uid: string; name: string; device: { id: string; name: string } | null; gain: number; mute: boolean }[];
@@ -150,20 +150,15 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       needsSave = true;
     }
 
-    // No Re-Route driver: attach VB-Audio cables (once) so the default channels work with real Windows devices.
+    // No Re-Route driver: create an output for each VB-Audio cable (once) so other apps can record the mixes.
     const vb = findVbCables(cat);
     if (!cables && vb.length && !vbBound) {
       const st = useStore.getState();
       const plan = planVbCables(vb);
-      const tag = (c: { letter: string }) => (c.letter ? `CABLE-${c.letter}` : "CABLE");
-      for (const { name, cable } of plan.channels) {
-        const ch = st.sources.find(n => n.name.toLowerCase() === name.toLowerCase());
-        if (ch && (ch.members ?? []).length === 0) {
-          await setMembers(ch.id, [{ type: "input", kind: "mic", key: cable.output.id, name: `${name} (${tag(cable)})` }]).catch(e => useStore.setState({ error: String(e) }));
+      for (const { name, cable } of plan.mixes) {
+        if (!st.sinks.some(n => n.device?.id === cable.input.id)) {
+          await newMix(name, cable.input).catch(e => useStore.setState({ error: String(e) }));
         }
-      }
-      if (plan.mic && !st.sinks.some(n => n.device?.id === plan.mic!.input.id)) {
-        await newMix("Stream Mic", plan.mic.input).catch(e => useStore.setState({ error: String(e) }));
       }
       vbBound = true;
       needsSave = true;
