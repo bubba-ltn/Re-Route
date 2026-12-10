@@ -353,6 +353,8 @@ fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
 // Exit codes: status 0 running / 10 not installed / 11 problem; install 0 ok / 3 ok, reboot needed / 1 failed;
 // uninstall 0 / 1; 2 = bad arguments.
 
+mod api;
+
 fn driver_log(line: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("reroute-driver-setup.log");
@@ -449,7 +451,9 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .manage(EngineState::default())
         .manage(MidiState::default())
+        .manage(api::ApiState::default())
         .setup(|app| {
+            api::start(app.handle().clone());
             // Closing the window hides it to the tray; audio keeps running. "Quit" in the tray menu exits.
             let show = MenuItem::with_id(app, "show", "Show Re-Route", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Re-Route", true, None::<&str>)?;
@@ -480,7 +484,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

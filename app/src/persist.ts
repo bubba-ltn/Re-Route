@@ -3,6 +3,7 @@ import { addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, setMon
 import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
 import { MidiMap, openMidi, startMidi, useMidi } from "./midi";
+import { startApi } from "./api";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
@@ -184,6 +185,7 @@ export function startAutosave(): () => void {
     saveLayout(json).then(() => { last = json; }).catch(e => useStore.setState({ error: `Couldn't save layout: ${e}` }));
   };
   void startMidi();
+  void startApi();
   const unsubMidi = useMidi.subscribe((s, prev) => { if (s.maps !== prev.maps || s.port !== prev.port) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {

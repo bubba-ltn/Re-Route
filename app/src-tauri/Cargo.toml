@@ -17,6 +17,7 @@ reroute-engine = { path = "../../engine/crates/reroute-engine" }
 reroute-wasapi = { path = "../../engine/crates/reroute-wasapi" }
 
 midir = "0.10"
+tungstenite = "0.24"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
