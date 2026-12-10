@@ -18,3 +18,6 @@ driver/_vm/
 app/src-tauri/driver-package/*
 !app/src-tauri/driver-package/README.txt
 app/src-tauri/target-static/
+
+target-static/
+**/target-static/
