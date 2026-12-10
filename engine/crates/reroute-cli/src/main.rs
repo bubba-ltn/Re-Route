@@ -39,6 +39,34 @@ fn main() {
                 show("after ");
             }
         }
+        Some("plugins") => for p in reroute_vst::scan_all() {
+            println!("{:<32} {:<20} {:<22} {}", p.name, p.vendor, p.category, if p.is_effect { "effect" } else { "-" });
+        },
+        // fx-test <plugin name substring>: load a VST3 effect, push a 440 Hz tone through it, report levels.
+        Some("fx-test") if args.len() >= 2 => {
+            use reroute_core::Effect;
+            let needle = args[1].to_lowercase();
+            let info = reroute_vst::scan().into_iter().find(|p| p.name.to_lowercase().contains(&needle))
+                .unwrap_or_else(|| { eprintln!("no VST3 effect matching '{}'", args[1]); std::process::exit(1) });
+            println!("loading {} ({}) from {}", info.name, info.vendor, info.path.display());
+            let mut fx = reroute_vst::VstEffect::load(&info, 48_000.0).unwrap_or_else(|e| { eprintln!("load failed: {e}"); std::process::exit(1) });
+            let (mut in_peak, mut out_peak, mut diff, mut nonfinite) = (0f32, 0f32, 0f64, 0usize);
+            let mut n = 0usize;
+            for _block in 0..400 {
+                let mut buf = vec![0f32; 240 * 2];
+                for f in 0..240 { let v = 0.3 * (2.0 * std::f32::consts::PI * 440.0 * (n + f) as f32 / 48_000.0).sin(); buf[2 * f] = v; buf[2 * f + 1] = v; }
+                let dry = buf.clone();
+                fx.process(&mut buf);
+                n += 240;
+                for (a, b) in dry.iter().zip(&buf) {
+                    in_peak = in_peak.max(a.abs()); out_peak = out_peak.max(b.abs());
+                    diff += ((a - b) as f64).powi(2);
+                    if !b.is_finite() { nonfinite += 1; }
+                }
+            }
+            println!("input peak {in_peak:.3}  output peak {out_peak:.3}  changed-signal energy {diff:.3}  non-finite samples {nonfinite}");
+            println!("editor: {}", match reroute_vst::Editor::open(&fx.editor_target()) { Ok(_) => "created (closing)".to_string(), Err(e) => format!("not opened: {e}") });
+        }
         Some("apps") => for a in list_app_sessions().expect("sessions") {
             println!("{:<24} pid {:<7} {}", a.exe, a.pid, if a.active { "playing" } else { "idle" });
         },
@@ -69,6 +97,10 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(500));
                 println!("source peak {:.4}   sink peak {:.5}", engine.meters.take_source(0), engine.meters.take_sink(0));
             }
+            let st = engine.stats();
+            println!("mixer: {} blocks, {} late (worst {} periods behind), slowest block {} us (budget 5000)", st.ticks, st.late_ticks, st.max_behind, st.max_work_us);
+            for r in &st.sources { println!("source ring: {} underruns, {} drift corrections, {} trims, {} dropped packets", r.underruns, r.corrections, r.trims, r.drops); }
+            for r in &st.sinks { println!("sink ring:   {} underruns, {} drift corrections, {} trims, {} dropped packets", r.underruns, r.corrections, r.trims, r.drops); }
         }
         _ => usage(),
     }

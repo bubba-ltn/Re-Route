@@ -7,3 +7,4 @@ edition.workspace = true
 reroute-core = { path = "../reroute-core" }
 reroute-wasapi = { path = "../reroute-wasapi" }
 reroute-engine = { path = "../reroute-engine" }
+reroute-vst = { path = "../reroute-vst" }

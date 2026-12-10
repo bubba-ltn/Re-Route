@@ -1,6 +1,6 @@
 [package]
 name = "reroute-app"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 
 [build-dependencies]
@@ -11,6 +11,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reroute-core = { path = "../../engine/crates/reroute-core" }
+reroute-vst = { path = "../../engine/crates/reroute-vst" }
 reroute-engine = { path = "../../engine/crates/reroute-engine" }
 reroute-wasapi = { path = "../../engine/crates/reroute-wasapi" }
 
@@ -18,3 +19,15 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
 [workspace]
+
+# Audio code must keep up in real time even in dev builds.
+[profile.dev.package."reroute-core"]
+opt-level = 3
+[profile.dev.package."reroute-engine"]
+opt-level = 3
+[profile.dev.package."reroute-wasapi"]
+opt-level = 3
+[profile.dev.package."reroute-vst"]
+opt-level = 3
+[profile.dev.package."rtrb"]
+opt-level = 3

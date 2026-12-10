@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/reroute-engine", "crates/reroute-core", "crates/reroute-wasapi", "crates/reroute-cli"]
+members = ["crates/reroute-vst", "crates/reroute-engine", "crates/reroute-core", "crates/reroute-wasapi", "crates/reroute-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,3 +10,15 @@ license = "MIT"
 [profile.release]
 lto = true
 codegen-units = 1
+
+# Audio code must keep up in real time even in dev builds.
+[profile.dev.package."reroute-core"]
+opt-level = 3
+[profile.dev.package."reroute-engine"]
+opt-level = 3
+[profile.dev.package."reroute-wasapi"]
+opt-level = 3
+[profile.dev.package."reroute-vst"]
+opt-level = 3
+[profile.dev.package."rtrb"]
+opt-level = 3

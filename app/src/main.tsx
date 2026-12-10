@@ -5,50 +5,39 @@ import { Matrix } from "./components/Matrix";
 import { Strips } from "./components/Strips";
 import { startMockMeters, useStore } from "./store";
 import { UpdateBanner } from "./components/UpdateBanner";
-import { addAppSource, initEngine, inTauri, listApps, onMeters } from "./engine";
+import { Health, initEngine, inTauri, onHealth, onMeters } from "./engine";
+import { restoreLayout, startAutosave } from "./persist";
 import "./styles.css";
 
 function App() {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [baseline, setBaseline] = useState(0);
+  useEffect(() => {
+    if (!inTauri) return;
+    let un: (() => void) | undefined;
+    onHealth(setHealth).then(u => (un = u));
+    return () => un?.();
+  }, []);
   const [version, setVersion] = useState("");
   useEffect(() => { if (inTauri) import("@tauri-apps/api/app").then(m => m.getVersion()).then(setVersion); }, []);
-  const [view, setView] = useState<"cables" | "matrix">("cables");
-  const { error, clearError, setTopology, setMeters } = useStore();
-  const empty = useStore(s => s.sources.length === 0);
+  const [view, setView] = useState<"cables" | "matrix">("matrix");
+  const { error, clearError, setMeters } = useStore();
 
   useEffect(() => {
     if (!inTauri) { const t = startMockMeters(); return () => clearInterval(t); }
     let unlisten: (() => void) | undefined;
     let cancelled = false;
+    let stopSave: (() => void) | undefined;
     initEngine()
-      .then(t => { if (!cancelled) setTopology(t.sources as any, t.sinks as any); })
+      .then(cat => restoreLayout(cat))
+      .then(() => { if (!cancelled) stopSave = startAutosave(); })
       .catch(e => useStore.setState({ error: String(e) }));
+    const revive = setInterval(() => useStore.getState().revive(), 3000);
     onMeters((src, sink) => {
       setMeters(Object.fromEntries(src.map((v, i) => [i, v])), Object.fromEntries(sink.map((v, i) => [i, v])));
     }).then(u => { if (cancelled) u(); else unlisten = u; });
-    return () => { cancelled = true; unlisten?.(); };
+    return () => { cancelled = true; unlisten?.(); stopSave?.(); clearInterval(revive); };
   }, []);
-
-  // Every app with an audio session becomes a source automatically (and stays, so cables survive it going idle).
-  useEffect(() => {
-    if (!inTauri || empty) return;
-    const known = new Set<string>(useStore.getState().sources.filter(s => s.kind === "app").map(s => s.name));
-    let busy = false;
-    const sync = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        for (const a of await listApps()) {
-          if (known.has(a.exe)) continue;
-          known.add(a.exe);
-          useStore.getState().addSource(await addAppSource(a.exe, a.pid) as any);
-        }
-      } catch (e) { useStore.setState({ error: String(e) }); }
-      busy = false;
-    };
-    sync();
-    const t = setInterval(sync, 3000);
-    return () => clearInterval(t);
-  }, [empty]);
 
   return (
     <div className="shell">
@@ -59,11 +48,20 @@ function App() {
           <button className={view === "matrix" ? "active" : ""} onClick={() => setView("matrix")}>Matrix</button>
         </nav>
         <UpdateBanner />
+        {health && (() => {
+          const bad = health.underruns + health.drops + health.lateTicks - baseline;
+          return (
+            <span className={bad > 0 ? "health bad" : "health"} onClick={() => setBaseline(health.underruns + health.drops + health.lateTicks)}
+              title={`dropouts ${health.underruns}, dropped packets ${health.drops}, late mixer ticks ${health.lateTicks}, slowest mixer block ${(health.maxWorkUs / 1000).toFixed(1)} ms of 5 ms. Click to reset.`}>
+              {bad > 0 ? `⚠ ${bad} audio glitches` : "● audio OK"} · {(health.maxWorkUs / 1000).toFixed(1)} ms
+            </span>
+          );
+        })()}
         {error && <span className="error" onClick={clearError} title="Click to dismiss">⚠ {error}</span>}
         <span className="badge">{inTauri ? `live engine · v${version}` : "demo (mock meters)"}</span>
       </header>
-      <main>{empty && inTauri ? <p className="hint">Loading devices…</p> : view === "cables" ? <Canvas /> : <Matrix />}</main>
-      <Strips />
+      <main>{view === "cables" ? <Canvas /> : <Matrix />}</main>
+      {view === "cables" && <Strips />}
     </div>
   );
 }

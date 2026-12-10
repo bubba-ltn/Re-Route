@@ -4,8 +4,8 @@ A Windows audio router in the spirit of Wave Link, Loopback and SteelSeries Sona
 system output or individual app to any output, edited as a matrix or as cables, with per-channel
 gain, mute and meters.
 
-**Status: early.** Live routing and per-app capture work. Not yet: virtual devices (kernel driver),
-per-app redirect, effects/VST3, saved presets. See [docs/architecture.md](docs/architecture.md).
+**Status: early.** Live routing, per-app capture, Wave Link-style matrix, VST3 effects and saved layouts work. Not yet: virtual devices (kernel driver),
+per-app redirect, saved plugin state, presets. See [docs/architecture.md](docs/architecture.md).
 
 ## Install
 Download the latest `Re-Route_*_x64-setup.exe` from [Releases](../../releases/latest). Installed

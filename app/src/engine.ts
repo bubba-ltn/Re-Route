@@ -16,12 +16,13 @@ export async function sendCommand(c: Command): Promise<void> {
 }
 
 export interface NodeInfo { id: number; name: string; kind: string; deviceId: string }
-export interface Topology { sources: NodeInfo[]; sinks: NodeInfo[] }
+export interface DeviceDto { id: string; name: string }
+export interface Catalog { captures: DeviceDto[]; renders: DeviceDto[] }
 
-export async function initEngine(): Promise<Topology> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<Topology>("init_engine");
-}
+const invoke = async <T,>(cmd: string, args?: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
+
+export const initEngine = () => invoke<Catalog>("init_engine");
+export const listCatalog = () => invoke<Catalog>("list_catalog");
 
 export async function onMeters(cb: (src: number[], sink: number[]) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
@@ -29,11 +30,25 @@ export async function onMeters(cb: (src: number[], sink: number[]) => void): Pro
 }
 
 export interface AppInfo { exe: string; pid: number; active: boolean }
-export async function listApps(): Promise<AppInfo[]> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<AppInfo[]>("list_apps");
+export const listApps = () => invoke<AppInfo[]>("list_apps");
+/** kind: "mic" (key = capture device id) | "system" (key = output device id) | "app" (key = exe). */
+export const addChannel = (kind: "mic" | "system" | "app", key: string, pid: number, name: string) => invoke<NodeInfo>("add_channel", { kind, key, pid, name });
+export const addMix = (deviceId: string, name: string) => invoke<NodeInfo>("add_mix", { deviceId, name });
+
+export interface PluginInfo { name: string; vendor: string; category: string; path: string; cid: string }
+export interface FxInfo { id: number; name: string }
+const call = async <T,>(cmd: string, args?: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
+export const listPlugins = (rescan = false) => call<PluginInfo[]>("list_plugins", { rescan });
+export const addFx = (side: "source" | "sink", index: number, p: PluginInfo) => call<FxInfo>("add_fx", { side, index, path: p.path, cid: p.cid });
+export const removeFx = (id: number) => call<void>("remove_fx", { id });
+export const setFxBypass = (id: number, bypass: boolean) => call<void>("set_fx_bypass", { id, bypass });
+export const openFxEditor = (id: number) => call<void>("open_fx_editor", { id });
+
+export interface Health { underruns: number; drops: number; lateTicks: number; maxWorkUs: number }
+export async function onHealth(cb: (h: Health) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<Health>("health", e => cb(e.payload));
 }
-export async function addAppSource(exe: string, pid: number): Promise<NodeInfo> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<NodeInfo>("add_app_source", { exe, pid });
-}
+
+export const loadLayout = () => invoke<string | null>("load_layout");
+export const saveLayout = (json: string) => invoke<void>("save_layout", { json });

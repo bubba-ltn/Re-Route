@@ -118,7 +118,7 @@ pub fn spawn_capture(
         let _ = ready.send(Ok(()));
         let mut silence = vec![0.0f32; 8192];
         while !stop.load(Ordering::Relaxed) {
-            if WaitForSingleObject(event, 100) != WAIT_OBJECT_0 { continue; }
+            if WaitForSingleObject(event, 20) != WAIT_OBJECT_0 { continue; }
             loop {
                 let n = cap.GetNextPacketSize().map_err(e)?;
                 if n == 0 { break; }
@@ -157,7 +157,7 @@ pub fn spawn_render(
         client.Start().map_err(e)?;
         let _ = ready.send(Ok(()));
         while !stop.load(Ordering::Relaxed) {
-            if WaitForSingleObject(event, 100) != WAIT_OBJECT_0 { continue; }
+            if WaitForSingleObject(event, 20) != WAIT_OBJECT_0 { continue; }
             let padding = client.GetCurrentPadding().map_err(e)?;
             let avail = total - padding;
             if avail == 0 { continue; }
@@ -171,8 +171,11 @@ pub fn spawn_render(
     })
 }
 
-/// High-resolution periodic ticker thread (used as the mixer clock). `tick` runs every `period_ms`.
-pub fn spawn_ticker(period_ms: i32, mut tick: impl FnMut() + Send + 'static) -> Result<StreamHandle, String> {
+/// High-resolution ticker thread (the mixer clock). `tick(behind)` runs once per elapsed `period_us`
+/// of wall-clock time; if the thread was delayed it runs several times in a row to catch up, so the
+/// long-run rate is exact (a plain periodic timer would silently drop the missed ticks).
+/// `behind` is how many periods late this tick is (0 = on time).
+pub fn spawn_ticker(period_us: u64, mut tick: impl FnMut(u32) + Send + 'static) -> Result<StreamHandle, String> {
     use windows::Win32::System::Threading::{CreateWaitableTimerExW, SetWaitableTimer};
     spawn(move |stop, ready| unsafe {
         let e = |e: windows::core::Error| e.to_string();
@@ -180,11 +183,20 @@ pub fn spawn_ticker(period_ms: i32, mut tick: impl FnMut() + Send + 'static) -> 
         let _ = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut idx);
         // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 2, TIMER_ALL_ACCESS = 0x1F0003
         let timer = CreateWaitableTimerExW(None, None, 2u32, 0x1F0003).map_err(e)?;
-        let due: i64 = -(period_ms as i64) * 10_000;
-        SetWaitableTimer(timer, &due, period_ms, None, None, false).map_err(e)?;
+        let wake_ms = 1; // wake every ~1 ms and run whatever is due
+        let due: i64 = -10_000;
+        SetWaitableTimer(timer, &due, wake_ms, None, None, false).map_err(e)?;
         let _ = ready.send(Ok(()));
+        let t0 = std::time::Instant::now();
+        let mut done: u64 = 0;
         while !stop.load(Ordering::Relaxed) {
-            if WaitForSingleObject(timer, 100) == WAIT_OBJECT_0 { tick(); }
+            if WaitForSingleObject(timer, 20) != WAIT_OBJECT_0 { continue; }
+            let due_now = t0.elapsed().as_micros() as u64 / period_us;
+            if due_now > done + 200 { done = due_now - 1; } // stalled for > 1 s: skip ahead rather than burst
+            while done < due_now {
+                tick((due_now - done - 1) as u32);
+                done += 1;
+            }
         }
         let _ = CloseHandle(timer);
         Ok(())
