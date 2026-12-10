@@ -5,3 +5,12 @@ dist/
 .vs/
 app/src-tauri/gen/
 *.key
+driver/_toolchain/packages/
+driver/_toolchain/obj/
+driver/_upstream/
+driver/_build/
+*.sys
+*.pdb
+*.obj
+*.cer
+*.pfx
