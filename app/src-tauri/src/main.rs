@@ -292,6 +292,12 @@ fn set_mix_devices(id: u32, device_ids: Vec<String>, state: State<EngineState>) 
     state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_sink_devices(id, device_ids)
 }
 
+/// Rename an audio device in Windows (like Sound settings → properties → rename). Returns the name it now shows.
+#[tauri::command]
+fn rename_endpoint(id: String, name: String) -> Result<String, String> {
+    reroute_wasapi::set_endpoint_name(&id, &name)
+}
+
 #[tauri::command]
 fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
     state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_sink(id);
@@ -430,7 +436,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

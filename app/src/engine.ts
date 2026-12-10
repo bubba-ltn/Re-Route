@@ -43,6 +43,8 @@ export const createMix = (deviceId: string | null) => invoke<number>("create_mix
 export const setMixDevice = (id: number, deviceId: string | null) => invoke<void>("set_mix_device", { id, deviceId });
 /** Every device an output plays to (empty = virtual-only). */
 export const setMixDevices = (id: number, deviceIds: string[]) => invoke<void>("set_mix_devices", { id, deviceIds });
+/** Rename a Windows audio device; resolves to the name it now shows. */
+export const renameEndpoint = (id: string, name: string) => invoke<string>("rename_endpoint", { id, name });
 export const removeMix = (id: number) => invoke<void>("remove_mix", { id });
 
 export interface PluginInfo { name: string; vendor: string; category: string; path: string; cid: string }

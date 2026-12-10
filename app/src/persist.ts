@@ -1,5 +1,5 @@
 import { Catalog, inTauri, loadLayout, saveLayout } from "./engine";
-import { addDefaultChannels, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
+import { addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
 import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
 
@@ -158,6 +158,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       for (const { name, cable } of plan.mixes) {
         if (!st.sinks.some(n => n.devices?.some(d => d.id === cable.input.id))) {
           await newMix(name, [cable.input]).catch(e => useStore.setState({ error: String(e) }));
+          await nameVbCable(cable, name);
         }
       }
       vbBound = true;

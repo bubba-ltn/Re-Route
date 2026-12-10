@@ -8,7 +8,7 @@ fn usage() -> ! {
 }
 
 fn find<'a>(devs: &'a [Device], flow: Flow, needle: &str) -> &'a Device {
-    devs.iter().find(|d| d.flow == flow && d.name.to_lowercase().contains(&needle.to_lowercase()))
+    devs.iter().find(|d| d.flow == flow && (d.id == needle || d.name.to_lowercase().contains(&needle.to_lowercase())))
         .unwrap_or_else(|| { eprintln!("no device matching '{needle}'"); std::process::exit(1) })
 }
 
@@ -107,6 +107,15 @@ fn main() {
             std::thread::sleep(Duration::from_secs(secs));
         }
         // listen <recording device> <secs> [freq=440]: record and check for a clean tone. Exit 0 = clean tone heard.
+        // rename <render|capture> <device name or id> <new name>: rename an endpoint in Windows (run as administrator)
+        Some("rename") if args.len() >= 4 => {
+            let flow = if args[1].eq_ignore_ascii_case("capture") { Flow::Capture } else { Flow::Render };
+            let d = find(&devs, flow, &args[2]);
+            match reroute_wasapi::set_endpoint_name(&d.id, &args[3]) {
+                Ok(now) => println!("{}  ->  {now}", d.name),
+                Err(e) => { eprintln!("rename failed: {e}"); std::process::exit(1) }
+            }
+        }
         Some("listen") if args.len() >= 3 => {
             let secs: u64 = args[2].parse().unwrap_or(4);
             let freq: f32 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(440.0);

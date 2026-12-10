@@ -1,5 +1,6 @@
-import { createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setMixDevice, setMixDevices } from "./engine";
+import { renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setMixDevice, setMixDevices } from "./engine";
 import { Device, Member, Node, useStore, uuid } from "./store";
+import { windowsName } from "./cables";
 
 export const DEFAULT_CHANNELS = ["System", "Browser", "Stream", "Music", "Game", "AUX"];
 
@@ -66,6 +67,13 @@ export async function toggleMixDevice(id: number, device: Device) {
   const node = useStore.getState().sinks.find(n => n.id === id);
   const cur = node?.devices ?? [];
   await changeMixDevices(id, cur.some(d => d.id === device.id) ? cur.filter(d => d.id !== device.id) : [...cur, device]);
+}
+
+/** Show a VB cable in Windows as "<name> | Re-Route" (both its playback and recording side). Failures are non-fatal. */
+export async function nameVbCable(cable: { input: Device; output: Device }, mixName: string) {
+  if (!inTauri) return;
+  const n = windowsName(mixName);
+  await Promise.all([renameEndpoint(cable.input.id, n), renameEndpoint(cable.output.id, n)]).catch(e => useStore.setState({ error: `Couldn't rename the Windows device: ${e}` }));
 }
 
 // ---- monitor: one output at a time is mirrored to a monitor device (headphones) ----
