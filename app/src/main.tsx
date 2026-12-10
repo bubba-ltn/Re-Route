@@ -6,6 +6,7 @@ import { Strips } from "./components/Strips";
 import { startMockMeters, useStore } from "./store";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { DriverBanner } from "./components/DriverBanner";
+import { SettingsDialog } from "./components/Settings";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { restoreLayout, startAutosave } from "./persist";
 import "./styles.css";
@@ -22,6 +23,7 @@ function App() {
   const [version, setVersion] = useState("");
   useEffect(() => { if (inTauri) import("@tauri-apps/api/app").then(m => m.getVersion()).then(setVersion); }, []);
   const [view, setView] = useState<"cables" | "matrix">("matrix");
+  const [settings, setSettings] = useState(false);
   const { error, clearError, setMeters } = useStore();
 
   useEffect(() => {
@@ -51,6 +53,7 @@ function App() {
         </nav>
         <UpdateBanner />
         <DriverBanner />
+        <button className="gear" title="Settings" onClick={() => setSettings(true)}>⚙</button>
         {health && (() => {
           const bad = health.underruns + health.drops + health.lateTicks - baseline;
           return (
@@ -65,6 +68,7 @@ function App() {
       </header>
       <main>{view === "cables" ? <Canvas /> : <Matrix />}</main>
       {view === "cables" && <Strips />}
+      {settings && <SettingsDialog onClose={() => setSettings(false)} />}
     </div>
   );
 }

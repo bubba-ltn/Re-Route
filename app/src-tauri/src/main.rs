@@ -352,6 +352,21 @@ fn midi_open(name: Option<String>, app: AppHandle, state: State<MidiState>) -> R
     Ok(())
 }
 
+// ---- start with Windows ----------------------------------------------------------------------------
+
+#[tauri::command]
+fn autostart_get(app: AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn autostart_set(enabled: bool, app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let l = app.autolaunch();
+    (if enabled { l.enable() } else { l.disable() }).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
     state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_sink(id);
@@ -460,11 +475,23 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Windows starts Re-Route with --minimized so it opens in the tray, not on top of whatever you're doing.
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .manage(EngineState::default())
         .manage(MidiState::default())
         .manage(api::ApiState::default())
         .setup(|app| {
             api::start(app.handle().clone());
+            // First run: start with Windows by default (the Settings button turns it off; the choice is remembered).
+            if let Ok(dir) = app.path().app_data_dir() {
+                let marker = dir.join("startup-initialised");
+                if !marker.exists() {
+                    use tauri_plugin_autostart::ManagerExt;
+                    let _ = app.autolaunch().enable();
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(&marker, "1");
+                }
+            }
             // Closing the window hides it to the tray; audio keeps running. "Quit" in the tray menu exits.
             let show = MenuItem::with_id(app, "show", "Show Re-Route", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Re-Route", true, None::<&str>)?;
@@ -485,6 +512,8 @@ fn main() {
                 });
             if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
             tray.build(app)?;
+            // The window is created hidden; show it unless Windows started us at sign-in (--minimized).
+            if !std::env::args().any(|a| a == "--minimized") { show_main(app.handle()); }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -495,7 +524,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }
