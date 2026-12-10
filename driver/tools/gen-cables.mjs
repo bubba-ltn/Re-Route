@@ -104,7 +104,9 @@ for (const n of ifaceNames) {
 for (const n of ifaceNames) {
   inf += `[I.${n.wave}]\nAddReg=I.${n.wave}.AddReg\n[I.${n.wave}.AddReg]\nHKR,,CLSID,,%Proxy.CLSID%\nHKR,,FriendlyName,,%${n.wave}.szPname%\n\n`;
   inf += `[I.${n.topo}]\nAddReg=I.${n.topo}.AddReg\n[I.${n.topo}.AddReg]\nHKR,,CLSID,,%Proxy.CLSID%\nHKR,,FriendlyName,,%${n.topo}.szPname%\n`;
-  inf += `HKR,EP\\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%\nHKR,EP\\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1\n\n`;
+  inf += `HKR,EP\\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%\nHKR,EP\\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1\n`;
+  // The endpoint's own name: Windows shows "<DeviceDesc> (<adapter name>)", e.g. "Game (Re-Route Virtual Audio)".
+  inf += `HKR,EP\\0,%PKEY_Device_DeviceDesc%,,%${n.topo}.szPname%\n\n`;
 }
 inf += `[Reroute_Install.NT.Services]
 AddService = reroute_audio,0x00000002,Reroute_Service_Inst
@@ -145,6 +147,7 @@ KSCATEGORY_TOPOLOGY = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
 KSNODETYPE_ANY      = "{00000000-0000-0000-0000-000000000000}"
 PKEY_AudioEndpoint_Association               = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
 PKEY_AudioEndpoint_Supports_EventDriven_Mode = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
+PKEY_Device_DeviceDesc = "{A45C254E-DF1C-4EFD-8020-67D146A850E0},2"
 
 `;
 for (const n of ifaceNames) {

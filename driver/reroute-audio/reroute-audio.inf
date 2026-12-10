@@ -153,6 +153,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay0.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay0.szPname%
 
 [I.WaveRec0]
 AddReg=I.WaveRec0.AddReg
@@ -167,6 +168,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec0.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec0.szPname%
 
 [I.WavePlay1]
 AddReg=I.WavePlay1.AddReg
@@ -181,6 +183,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay1.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay1.szPname%
 
 [I.WaveRec1]
 AddReg=I.WaveRec1.AddReg
@@ -195,6 +198,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec1.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec1.szPname%
 
 [I.WavePlay2]
 AddReg=I.WavePlay2.AddReg
@@ -209,6 +213,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay2.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay2.szPname%
 
 [I.WaveRec2]
 AddReg=I.WaveRec2.AddReg
@@ -223,6 +228,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec2.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec2.szPname%
 
 [I.WavePlay3]
 AddReg=I.WavePlay3.AddReg
@@ -237,6 +243,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay3.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay3.szPname%
 
 [I.WaveRec3]
 AddReg=I.WaveRec3.AddReg
@@ -251,6 +258,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec3.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec3.szPname%
 
 [I.WavePlay4]
 AddReg=I.WavePlay4.AddReg
@@ -265,6 +273,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay4.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay4.szPname%
 
 [I.WaveRec4]
 AddReg=I.WaveRec4.AddReg
@@ -279,6 +288,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec4.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec4.szPname%
 
 [I.WavePlay5]
 AddReg=I.WavePlay5.AddReg
@@ -293,6 +303,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay5.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay5.szPname%
 
 [I.WaveRec5]
 AddReg=I.WaveRec5.AddReg
@@ -307,6 +318,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec5.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec5.szPname%
 
 [I.WavePlay6]
 AddReg=I.WavePlay6.AddReg
@@ -321,6 +333,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay6.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay6.szPname%
 
 [I.WaveRec6]
 AddReg=I.WaveRec6.AddReg
@@ -335,6 +348,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec6.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec6.szPname%
 
 [I.WavePlay7]
 AddReg=I.WavePlay7.AddReg
@@ -349,6 +363,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyPlay7.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyPlay7.szPname%
 
 [I.WaveRec7]
 AddReg=I.WaveRec7.AddReg
@@ -363,6 +378,7 @@ HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%TopologyRec7.szPname%
 HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
 HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+HKR,EP\0,%PKEY_Device_DeviceDesc%,,%TopologyRec7.szPname%
 
 [Reroute_Install.NT.Services]
 AddService = reroute_audio,0x00000002,Reroute_Service_Inst
@@ -403,6 +419,7 @@ KSCATEGORY_TOPOLOGY = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
 KSNODETYPE_ANY      = "{00000000-0000-0000-0000-000000000000}"
 PKEY_AudioEndpoint_Association               = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
 PKEY_AudioEndpoint_Supports_EventDriven_Mode = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
+PKEY_Device_DeviceDesc = "{A45C254E-DF1C-4EFD-8020-67D146A850E0},2"
 
 KSNAME_WavePlay0 = "WavePlay0"
 KSNAME_TopologyPlay0 = "TopologyPlay0"
