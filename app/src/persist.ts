@@ -106,7 +106,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         const n = await newChannel(c.name, [], c.uid);
         st.patchNode("source", n.id, { members });
         byUid.set(c.uid, n.id);
-        if (c.gain !== 0) st.setSrcGain(n.id, c.gain);
+        st.setSrcGain(n.id, c.gain); // always: a saved 0 dB (100%) must override the 80% default
         if (c.mute) st.setSrcMute(n.id, true);
       }
       // 2. now wire up members (inputs, nested channels)
@@ -120,7 +120,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         await newMix(m.name, devs, m.uid, devs.filter(d => !ren.has(d.id)).map(d => d.id));
         const n = useStore.getState().sinks.find(x => x.uid === m.uid)!;
         mixByUid.set(m.uid, n.id);
-        if (m.gain !== 0) st.setSinkGain(n.id, m.gain);
+        st.setSinkGain(n.id, m.gain); // always: a saved 0 dB (100%) must override the 80% default
         if (m.mute) st.setSinkMute(n.id, true);
       }
       // 3b. the monitor (headphones) output, if its device is present

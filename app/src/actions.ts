@@ -1,6 +1,9 @@
 import { renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setMixDevice, setMixDevices } from "./engine";
 import { Device, Member, Node, useStore, uuid } from "./store";
 import { windowsName } from "./cables";
+import { pctToDb } from "./levels";
+
+export const DEFAULT_CHANNEL_PCT = 80;
 
 export const DEFAULT_CHANNELS = ["System", "Browser", "Stream", "Music", "Game", "AUX"];
 
@@ -30,6 +33,7 @@ export async function newChannel(name: string, members: Member[] = [], uid: stri
   const id = inTauri ? await createChannel() : demoId++;
   const node: Node = { id, uid, name, kind: "channel", members };
   useStore.getState().addSource(node);
+  useStore.getState().setSrcGain(id, pctToDb(DEFAULT_CHANNEL_PCT)); // new sources start at 80% (restoring a layout overrides this)
   if (members.length) await syncMembers(id);
   return node;
 }
@@ -50,6 +54,7 @@ export async function newMix(name: string, devices: Device[] = [], uid: string =
   if (inTauri && live.length) await setMixDevices(id, live.map(d => d.id));
   const node: Node = { id, uid, name, kind: "mix", devices, missing };
   useStore.getState().addSink(node);
+  useStore.getState().setSinkGain(id, pctToDb(DEFAULT_CHANNEL_PCT)); // new outputs start at 80% (restoring a layout overrides this)
   return node;
 }
 

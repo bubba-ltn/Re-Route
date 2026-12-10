@@ -1,5 +1,9 @@
 import { create } from "zustand";
 import { Command, inTauri, removeChannel, removeFx, removeMix, sendCommand } from "./engine";
+import { pctToDb } from "./levels";
+
+/** A new connection (a source's send into an output) starts at 80%. */
+const DEFAULT_SEND_DB = pctToDb(80);
 
 /** A channel is a virtual strip that mixes its members: capture inputs (apps, mics, system audio) and other channels. */
 export type Member =
@@ -127,7 +131,7 @@ export const useStore = create<State>((set, get) => {
       });
     },
 
-    connect: (s, k, db = 0) => {
+    connect: (s, k, db = DEFAULT_SEND_DB) => {
       set(st => ({ xp: { ...st.xp, [key(s, k)]: db }, xpMute: { ...st.xpMute, [key(s, k)]: false } }));
       fire({ type: "setCrosspoint", src: s, sink: k, db }, () => dropCable(s, k));
     },
