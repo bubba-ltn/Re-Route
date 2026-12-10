@@ -57,10 +57,10 @@ export function findVbCables(cat: Catalog): VbCable[] {
   return out.sort((a, b) => a.letter.localeCompare(b.letter));
 }
 
-/** First-run plan for VB cables: which default channel each cable feeds, and which one is the "Stream Mic" output. */
+/** Which default channel each VB cable feeds (fixed by cable, so it doesn't depend on which others are installed). */
+export const VB_CHANNEL_FOR: Record<string, string> = { "": "System", A: "Game", B: "Browser", C: "Music", D: "AUX" };
+
+/** First-run plan for VB cables: the default channel each installed cable feeds. */
 export function planVbCables(cables: VbCable[]): { channels: { name: string; cable: VbCable }[]; mic?: VbCable } {
-  const order = ["Game", "Music", "Browser"];
-  const list = [...cables];
-  const mic = list.length >= 2 ? list.pop() : undefined; // keep one cable free for the virtual mic once there are two or more
-  return { channels: list.slice(0, order.length).map((cable, i) => ({ name: order[i], cable })), mic };
+  return { channels: cables.flatMap(cable => (VB_CHANNEL_FOR[cable.letter] ? [{ name: VB_CHANNEL_FOR[cable.letter], cable }] : [])) };
 }
