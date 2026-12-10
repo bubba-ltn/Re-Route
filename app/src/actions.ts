@@ -1,4 +1,4 @@
-import { addBuiltinFx, renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setFxBypass, setMixDevice, setMixDevices } from "./engine";
+import { addBuiltinFx, listCatalog, renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setFxBypass, setMixDevice, setMixDevices } from "./engine";
 import { Device, Member, Node, useStore, uuid } from "./store";
 import { windowsName } from "./cables";
 import { pctToDb } from "./levels";
@@ -92,6 +92,20 @@ export async function changeMixDevices(id: number, devices: Device[]) {
   const live = devices.filter(d => !missing.includes(d.id));
   if (inTauri) await setMixDevices(id, live.map(d => d.id));
   useStore.getState().patchNode("sink", id, { devices, missing });
+}
+
+/** Outputs remember devices that weren't plugged in at startup. When one shows up, start playing to it (call every few seconds). */
+export async function reviveMissingDevices() {
+  if (!inTauri || !useStore.getState().sinks.some(n => n.missing?.length)) return;
+  const present = new Set((await listCatalog()).renders.map(d => d.id));
+  for (const n of useStore.getState().sinks) {
+    const miss = n.missing ?? [];
+    const still = miss.filter(id => !present.has(id));
+    if (!miss.length || still.length === miss.length) continue;
+    const live = (n.devices ?? []).filter(d => !still.includes(d.id));
+    await setMixDevices(n.id, live.map(d => d.id)).catch(() => {});
+    useStore.getState().patchNode("sink", n.id, { missing: still });
+  }
 }
 
 /** Add one device to an output, or remove it if it's already there. */

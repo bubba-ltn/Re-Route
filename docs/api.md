@@ -35,6 +35,8 @@ Volumes are percentages 0-100 (100 = full volume). Targets are chosen by `uid` (
 | `setOutputMute` | `{uid\|name, mute: true\|false\|"toggle"}` | mute / unmute / toggle (default toggle) |
 | `setChannelVolume`, `adjustChannelVolume`, `setChannelMute` | same, for a channel | |
 | `setMonitorOutput` | `{output: uid\|name}` or `{output: null}` | monitor that output (one at a time) or stop. The monitor device is chosen in the app. |
+| `recallScene` | `{scene: name\|id}` | recall a saved scene: levels, mutes and connections. |
+| `saveScene` | `{name}` | save the current mix as a new scene. |
 
 Every successful call returns the new state. Errors come back as `{"error":{"code":-32000,"message":"…"}}`.
 
@@ -55,3 +57,6 @@ knob mapped to "Device volume" (or a mute button mapped to "Mute device") on e.g
 and mute in Re-Route, and changing the output in Re-Route (app, Stream Deck, MIDI, API) moves the Windows volume, so both agree.
 Only the playback side is linked: it doesn't scale the audio passing through the cable, so nothing is attenuated twice. (The
 recording side, e.g. the microphone entry apps record from, does scale the audio and is left alone.)
+
+
+The state returned by `getState` and every method also lists `scenes` (`{id, name, active}`), so a controller can show them as buttons.

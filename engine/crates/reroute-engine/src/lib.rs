@@ -117,6 +117,8 @@ struct Inner {
     /// Process id each app input's stream was opened for.
     in_pid: HashMap<usize, u32>,
     sink_streams: HashMap<usize, Vec<StreamHandle>>,
+    /// Devices of each output that couldn't be opened last time (unplugged); retried when they show up again.
+    sink_failed: HashMap<usize, Vec<String>>,
 }
 
 pub struct Engine {
@@ -242,7 +244,7 @@ impl Engine {
             slots, meters, tick_stats, _ticker: ticker,
             inner: Mutex::new(Inner {
                 next_fx: 0, inputs: ins, chans: vec![Chan::default(); MAX_CHANNELS], sinks, free_sinks: Vec::new(), handle,
-                xp: HashSet::new(), in_streams: HashMap::new(), in_pid: HashMap::new(), sink_streams: HashMap::new(),
+                xp: HashSet::new(), in_streams: HashMap::new(), in_pid: HashMap::new(), sink_streams: HashMap::new(), sink_failed: HashMap::new(),
             }),
         })
     }
@@ -308,7 +310,28 @@ impl Engine {
     /// inputs that failed. Returns the ids of inputs that are still waiting.
     pub fn refresh_streams(&self) -> Vec<u32> {
         let mut g = self.inner.lock().unwrap();
+        self.maintain_sinks(&mut g);
         self.refresh(&mut g).into_iter().map(|i| i as u32).collect()
+    }
+
+    /// Bring outputs back after their device went away and returned (headphones re-plugged, audio service restarted):
+    /// reopen an output whose stream died, or one that has a device that couldn't open and is present again.
+    /// Outputs that are healthy are left alone, so nothing glitches while everything is fine.
+    fn maintain_sinks(&self, g: &mut Inner) {
+        let mut present: Option<HashSet<String>> = None;
+        let ks: Vec<usize> = (0..g.sinks.len()).filter(|&k| !g.sinks[k].devices.is_empty() && g.xp.iter().any(|&(_, s)| s == k)).collect();
+        for k in ks {
+            let died = g.sink_streams.get(&k).is_some_and(|hs| hs.iter().any(|h| !h.is_alive()));
+            let mut back = false;
+            if g.sink_failed.get(&k).is_some_and(|f| !f.is_empty()) {
+                let set = present.get_or_insert_with(|| reroute_wasapi::list_devices().map(|d| d.into_iter().filter(|x| x.flow == reroute_wasapi::Flow::Render).map(|x| x.id).collect()).unwrap_or_default());
+                back = g.sink_failed[&k].iter().any(|id| set.contains(id));
+            }
+            if died || back {
+                self.release_sink(g, k);
+                let _ = self.ensure_sink(g, k);
+            }
+        }
     }
 
     fn ensure_input(&self, g: &mut Inner, i: usize) -> Result<(), String> {
@@ -416,8 +439,9 @@ impl Engine {
         if devices.is_empty() { return Ok(()); } // virtual-only mix: nothing to play to
         if g.sink_streams.get(&k).is_some_and(|hs| hs.len() == devices.len() && hs.iter().all(|h| h.is_alive())) { return Ok(()); }
         self.release_sink(g, k);
-        let (mut outs, mut handles, mut first_err) = (Vec::new(), Vec::new(), None);
+        let (mut outs, mut handles, mut first_err, mut failed) = (Vec::new(), Vec::new(), None, Vec::new());
         for device_id in devices {
+            let id_copy = device_id.clone();
             let (prod, cons) = RingBuffer::<f32>::new(RING_FRAMES * CHANNELS);
             let stats = Arc::new(RingStats::default());
             let mut reader = AdaptiveReader::new(cons, stats.clone());
@@ -426,9 +450,10 @@ impl Engine {
                 reader.pull(buf, n + n / 2 + BLOCK / 2, n);
             }) {
                 Ok(h) => { outs.push((prod, stats)); handles.push(h); }
-                Err(e) => { first_err.get_or_insert(e); }
+                Err(e) => { first_err.get_or_insert(e); failed.push(id_copy); }
             }
         }
+        g.sink_failed.insert(k, failed);
         if outs.is_empty() { return Err(first_err.unwrap_or_else(|| "no output device could be opened".into())); }
         self.slots.lock().unwrap().sink[k] = Some(SinkSlot { outs });
         g.sink_streams.insert(k, handles);

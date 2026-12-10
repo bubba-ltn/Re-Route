@@ -10,6 +10,7 @@ import { SceneBar } from "./components/SceneBar";
 import { NewAppBar } from "./components/NewAppBar";
 import { SettingsDialog } from "./components/Settings";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
+import { reviveMissingDevices } from "./actions";
 import { restoreLayout, startAutosave } from "./persist";
 import "./styles.css";
 
@@ -38,7 +39,10 @@ function App() {
       .then(() => { if (!cancelled) stopSave = startAutosave(); })
       .catch(e => useStore.setState({ error: String(e) }));
     // Every few seconds: reattach apps that restarted, and learn which app inputs are still waiting.
-    const revive = setInterval(() => refreshStreams().then(ids => useStore.getState().setWaiting(ids)).catch(() => {}), 3000);
+    const revive = setInterval(() => {
+      refreshStreams().then(ids => useStore.getState().setWaiting(ids)).catch(() => {});
+      reviveMissingDevices().catch(() => {});
+    }, 3000);
     onMeters((src, sink) => {
       setMeters(Object.fromEntries(src.map((v, i) => [i, v])), Object.fromEntries(sink.map((v, i) => [i, v])));
     }).then(u => { if (cancelled) u(); else unlisten = u; });
