@@ -58,7 +58,7 @@ export function findVbCables(cat: Catalog): VbCable[] {
 }
 
 /** The output each VB cable carries (fixed by cable, so it doesn't depend on which others are installed). */
-export const VB_MIX_FOR: Record<string, string> = { "": "Personal Mix", A: "Headphone Mix", B: "System", C: "HDMI Mix", D: "AUX" };
+export const VB_MIX_FOR: Record<string, string> = { "": "Personal Mix", A: "Headphone Mix", B: "System", C: "HDMI Mix", D: "Chat Mix" };
 
 /** First-run plan for VB cables: an output per installed cable. Re-Route plays the mix into the cable's Input; other apps record its Output. */
 export function planVbCables(cables: VbCable[]): { mixes: { name: string; cable: VbCable }[] } {

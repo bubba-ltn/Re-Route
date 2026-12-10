@@ -8,7 +8,7 @@ const p = planVbCables(v);
 const base = findVbCables({ renders: [{ id: "bi", name: "CABLE Input (VB-Audio Virtual Cable)" }], captures: [{ id: "bo", name: "CABLE Output (VB-Audio Virtual Cable)" }] });
 const ok = [
   v.length === 4, v.map(c => c.letter).join("") === "ABCD", v[0].input.id === "iA" && v[0].output.id === "oA",   // 16ch ignored
-  p.mixes.map(c => c.name).join() === "Headphone Mix,System,HDMI Mix,AUX", p.mixes[0].cable.input.id === "iA",
+  p.mixes.map(c => c.name).join() === "Headphone Mix,System,HDMI Mix,Chat Mix", p.mixes[0].cable.input.id === "iA",
   base.length === 1 && base[0].letter === "" && planVbCables(base).mixes[0].name === "Personal Mix",
   findVbCables({ renders: [renders[0]], captures: [captures[0]] }).length === 0,
 ];
