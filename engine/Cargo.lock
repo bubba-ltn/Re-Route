@@ -45,6 +45,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "reroute-driver"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "reroute-engine"
 version = "0.1.0"
 dependencies = [

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/reroute-vst", "crates/reroute-engine", "crates/reroute-core", "crates/reroute-wasapi", "crates/reroute-cli"]
+members = ["crates/reroute-driver", "crates/reroute-vst", "crates/reroute-engine", "crates/reroute-core", "crates/reroute-wasapi", "crates/reroute-cli"]
 
 [workspace.package]
 version = "0.1.0"
