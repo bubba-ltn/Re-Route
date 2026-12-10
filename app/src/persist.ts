@@ -6,6 +6,7 @@ import { MidiMap, openMidi, startMidi, useMidi } from "./midi";
 import { startApi } from "./api";
 import { startWinLink } from "./winlink";
 import { Scene, useScenes } from "./scenes";
+import { Hotkey, startHotkeys, useHotkeys } from "./hotkeys";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
@@ -27,6 +28,8 @@ interface Layout {
   midi?: { port: string | null; maps: MidiMap[] };
   /** Saved mixes you can recall. */
   scenes?: Scene[];
+  /** Global keyboard shortcuts (work when Re-Route is in the tray). */
+  hotkeys?: Hotkey[];
 }
 
 const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -52,6 +55,7 @@ function snapshot(defaultsAdded: boolean): Layout {
   L.monitor = { target: st.monitor.target, device: st.monitor.device };
   L.midi = { port: useMidi.getState().port, maps: useMidi.getState().maps };
   L.scenes = useScenes.getState().scenes;
+  L.hotkeys = useHotkeys.getState().hotkeys;
   return L;
 }
 
@@ -139,6 +143,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       }
       syncMonitor();
       if (L.scenes) useScenes.getState().set({ scenes: L.scenes });
+      if (L.hotkeys) useHotkeys.getState().set({ hotkeys: L.hotkeys });
       if (L.midi) { useMidi.getState().set({ maps: L.midi.maps }); if (L.midi.port) await openMidi(L.midi.port).catch(() => useMidi.getState().set({ port: L.midi!.port })); }
     }
     if (!defaultsAdded) { await addDefaultChannels(); defaultsAdded = true; needsSave = true; }
@@ -193,7 +198,9 @@ export function startAutosave(): () => void {
   void startMidi();
   void startApi();
   void startWinLink();
+  void startHotkeys();
   const unsubScenes = useScenes.subscribe((s, prev) => { if (s.scenes !== prev.scenes) { clearTimeout(timer); timer = setTimeout(write, 500); } });
+  const unsubHotkeys = useHotkeys.subscribe((s, prev) => { if (s.hotkeys !== prev.hotkeys) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubMidi = useMidi.subscribe((s, prev) => { if (s.maps !== prev.maps || s.port !== prev.port) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
@@ -202,5 +209,5 @@ export function startAutosave(): () => void {
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });
-  return () => { unsub(); unsubMidi(); unsubScenes(); clearTimeout(timer); };
+  return () => { unsub(); unsubMidi(); unsubScenes(); unsubHotkeys(); clearTimeout(timer); };
 }

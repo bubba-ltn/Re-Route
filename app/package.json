@@ -10,12 +10,13 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-global-shortcut": "^2.4.1",
+    "@tauri-apps/plugin-process": "^2",
+    "@tauri-apps/plugin-updater": "^2",
     "@xyflow/react": "^12",
     "react": "^18",
     "react-dom": "^18",
-    "zustand": "^4",
-    "@tauri-apps/plugin-updater": "^2",
-    "@tauri-apps/plugin-process": "^2"
+    "zustand": "^4"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

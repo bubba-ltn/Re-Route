@@ -21,6 +21,7 @@ tungstenite = "0.24"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+tauri-plugin-global-shortcut = "2"
 
 [workspace]
 

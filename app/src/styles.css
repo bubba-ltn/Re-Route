@@ -171,3 +171,11 @@ main { background: #1a1b1f; }
 .scenename:hover { background: #2a2c33; }
 .sceneitem input, .scenenew input { flex: 1; min-width: 0; background: #14151a; border: 1px solid #3b4254; color: #e5e7eb; border-radius: 4px; padding: 5px 8px; font-size: 13px; }
 .scenenew { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #2f3340; }
+
+.hkeys { margin-top: 10px; padding: 8px 10px; border-top: 1px solid #2f3340; }
+.hkeys h4 { margin: 0 0 4px; font-size: 13px; color: #d1d5db; }
+.hkrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.hkkey { width: 150px; background: #14151a; border: 1px solid #3b4254; color: #e5e7eb; border-radius: 4px; padding: 5px 8px; font-size: 13px; cursor: pointer; text-align: center; }
+.hkkey.rec { border-color: #c084fc; color: #c084fc; }
+.hkrow select { flex: 1; min-width: 0; background: #14151a; border: 1px solid #3b4254; color: #e5e7eb; border-radius: 4px; padding: 5px 6px; font-size: 13px; }
+.hkerr { flex-basis: 100%; margin: 0; }

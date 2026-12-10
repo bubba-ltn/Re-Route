@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { inTauri } from "../engine";
 import { Modal } from "./AddDialogs";
+import { HotkeysEditor } from "./HotkeysEditor";
 
 /** App settings. For now: start Re-Route when you sign in to Windows (on by default). */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
@@ -59,6 +60,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               ? <button className="primary" disabled={upd.state === "installing"} onClick={install}>{upd.state === "installing" ? "Installing…" : "Update & restart"}</button>
               : <button disabled={upd.state === "checking"} onClick={checkUpdates}>Check for updates</button>}
           </div>
+          <HotkeysEditor />
           </>
         )}
       <div className="mfoot"><span /><button className="primary" onClick={onClose}>Close</button></div>
