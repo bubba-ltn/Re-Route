@@ -1,5 +1,6 @@
 import { Catalog, inTauri, loadLayout, saveLayout } from "./engine";
-import { addDefaultChannels, newChannel, newMix, syncMembers } from "./actions";
+import { addDefaultChannels, newChannel, newMix, setMembers, syncMembers } from "./actions";
+import { findCables } from "./cables";
 import { Member, useStore } from "./store";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
@@ -9,6 +10,8 @@ interface Layout {
   v: 3;
   /** Default channels are added once (first run); this stops them coming back after you delete one. */
   defaultsAdded: boolean;
+  /** The driver's cables have been attached (default channels read their cables; Stream Mic/Aux Mic outputs exist). */
+  driverBound?: boolean;
   channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean }[];
   mixes: { uid: string; name: string; device: { id: string; name: string } | null; gain: number; mute: boolean }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
@@ -18,7 +21,7 @@ const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.
 
 function snapshot(defaultsAdded: boolean): Layout {
   const st = useStore.getState();
-  const L: Layout = { v: 3, defaultsAdded, channels: [], mixes: [], cables: [] };
+  const L: Layout = { v: 3, defaultsAdded, driverBound, channels: [], mixes: [], cables: [] };
   const chUid = new Map<number, string>(), mixUid = new Map<number, string>();
   for (const n of st.sources) {
     const members = (n.members ?? []).map(m => (m.type === "input" ? { type: "input" as const, kind: m.kind, key: m.key, name: m.name } : { type: "channel" as const, uid: m.uid }));
@@ -58,6 +61,7 @@ function migrateV1(old: any): Layout {
 }
 
 let defaultsAdded = false;
+let driverBound = false;
 let needsSave = false;
 let restoring: Promise<void> | null = null;
 
@@ -68,7 +72,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
     try {
       const raw = await loadLayout();
       if (raw) {
-        const parsed = JSON.parse(raw);
+        const parsed = JSON.parse(raw.replace(/^﻿/, "")); // tolerate a byte-order mark (Notepad/PowerShell add one)
         if (parsed.v === 3) L = parsed as Layout;
         else if (parsed.v === 1) { L = migrateV1(parsed); needsSave = true; }
       }
@@ -77,6 +81,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
     if (!L) { defaultsAdded = false; needsSave = true; }
     else {
       defaultsAdded = L.defaultsAdded;
+      driverBound = !!L.driverBound;
       const cap = new Set(cat.captures.map(d => d.id)), ren = new Set(cat.renders.map(d => d.id));
       const st = useStore.getState();
       const byUid = new Map<string, number>(), mixByUid = new Map<string, number>();
@@ -114,6 +119,25 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       }
     }
     if (!defaultsAdded) { await addDefaultChannels(); defaultsAdded = true; needsSave = true; }
+
+    // The Re-Route driver is installed: make its cables the default sources/outputs (once).
+    const cables = findCables(cat);
+    if (cables && !driverBound) {
+      const st = useStore.getState();
+      for (const [name, dev] of Object.entries(cables.channels)) {
+        const ch = st.sources.find(n => n.name.toLowerCase() === name.toLowerCase());
+        if (ch && (ch.members ?? []).length === 0) {
+          await setMembers(ch.id, [{ type: "input", kind: "mic", key: dev.id, name: `${name} cable` }]).catch(e => useStore.setState({ error: String(e) }));
+        }
+      }
+      for (const m of cables.mixes) {
+        if (!st.sinks.some(n => n.device?.id === m.device.id)) {
+          await newMix(m.name, m.device).catch(e => useStore.setState({ error: String(e) }));
+        }
+      }
+      driverBound = true;
+      needsSave = true;
+    }
   })();
   return restoring;
 }
