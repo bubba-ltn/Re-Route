@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { AppInfo, Catalog, addChannel, addMix, listApps, listCatalog } from "../engine";
-import { useStore } from "../store";
+import { AppInfo, Catalog, listApps, listCatalog } from "../engine";
+import { addDefaultChannels, changeMixDevice, eligibleChannels, newChannel, newMix, setMembers } from "../actions";
+import { Member, useStore } from "../store";
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", h);
@@ -19,77 +20,129 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+type InputMember = Extract<Member, { type: "input" }>;
+const sameInput = (a: Member, b: InputMember) => a.type === "input" && a.kind === b.kind && a.key === b.key;
 
-/** Pick what the new channel listens to: a running app, a microphone/input, or what an output is playing. */
-export function AddChannel({ onClose }: { onClose: () => void }) {
-  const { sources, addSource } = useStore();
+/** Apps with audio, microphones/inputs, and each output's system audio. Calls onPick with the chosen input. */
+function SourceList({ taken, onPick }: { taken: (m: InputMember) => boolean; onPick: (m: InputMember) => void }) {
   const [cat, setCat] = useState<Catalog | null>(null);
   const [apps, setApps] = useState<AppInfo[]>([]);
   const [err, setErr] = useState<string | null>(null);
-
   useEffect(() => {
-    const load = () => Promise.all([listCatalog(), listApps()]).then(([c, a]) => { setCat(c); setApps(a); }).catch(e => setErr(String(e)));
-    load();
+    Promise.all([listCatalog(), listApps()]).then(([c, a]) => { setCat(c); setApps(a); }).catch(e => setErr(String(e)));
     const t = setInterval(() => listApps().then(setApps).catch(() => {}), 2000);
     return () => clearInterval(t);
   }, []);
-
-  const taken = (kind: string, id: string) => sources.some(n => n.kind === kind && n.deviceId === id);
-  const pick = async (kind: "mic" | "system" | "app", key: string, name: string, pid = 0) => {
-    try {
-      const n = await addChannel(kind, key, pid, name);
-      addSource({ id: n.id, name: n.name, kind: n.kind as any, deviceId: n.deviceId });
-      onClose();
-    } catch (e) { setErr(String(e)); }
-  };
-
+  const item = (m: InputMember, label: React.ReactNode) => (
+    <button key={m.kind + m.key} className="mitem" disabled={taken(m)} onClick={() => onPick(m)}>{label}{taken(m) && <em> added</em>}</button>
+  );
   return (
-    <Modal title="Create channel" onClose={onClose}>
+    <>
       {err && <div className="merr">{err}</div>}
       <h4>Apps <small>currently with audio</small></h4>
       {apps.length === 0 && <div className="mempty">No apps with an audio session. Start playing something.</div>}
-      {apps.map(a => (
-        <button key={a.exe} className="mitem" disabled={taken("app", a.exe)} onClick={() => pick("app", a.exe, cap(a.exe), a.pid)}>
-          <span className={a.active ? "dot live" : "dot"} />{cap(a.exe)}{taken("app", a.exe) && <em> added</em>}
-        </button>
-      ))}
+      {apps.map(a => item({ type: "input", kind: "app", key: a.exe, name: cap(a.exe), pid: a.pid }, <><span className={a.active ? "dot live" : "dot"} />{cap(a.exe)}</>))}
       <h4>Inputs</h4>
-      {cat?.captures.map(d => (
-        <button key={d.id} className="mitem" disabled={taken("mic", d.id)} onClick={() => pick("mic", d.id, d.name)}>🎙 {d.name}{taken("mic", d.id) && <em> added</em>}</button>
-      ))}
+      {cat?.captures.map(d => item({ type: "input", kind: "mic", key: d.id, name: d.name }, <>🎙 {d.name}</>))}
       <h4>System audio <small>everything an output is playing</small></h4>
-      {cat?.renders.map(d => (
-        <button key={d.id} className="mitem" disabled={taken("system", d.id)} onClick={() => pick("system", d.id, `${d.name} (system)`)}>🖥 {d.name}{taken("system", d.id) && <em> added</em>}</button>
-      ))}
+      {cat?.renders.map(d => item({ type: "input", kind: "system", key: d.id, name: `${d.name} (system)` }, <>🖥 {d.name}</>))}
+    </>
+  );
+}
+
+/** "+ Create channel": name it, then fill it with apps/inputs/other channels. */
+export function CreateChannel({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
+  const n = useStore(s => s.sources.length);
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const create = async () => {
+    try { const node = await newChannel(name.trim() || `Channel ${n + 1}`); onClose(); onCreated(node.id); }
+    catch (e) { setErr(String(e)); }
+  };
+  return (
+    <Modal title="Create virtual channel" onClose={onClose}>
+      {err && <div className="merr">{err}</div>}
+      <p className="mhelp">A channel mixes whatever you put in it: apps, microphones, system audio, even other channels. Then connect it to any output.</p>
+      <label className="mname">Name <input autoFocus value={name} placeholder={`Channel ${n + 1}`} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === "Enter" && create()} /></label>
+      <div className="mrow">
+        <button className="mbtn primary" onClick={create}>Create and add sources…</button>
+        <button className="mbtn" onClick={() => addDefaultChannels().then(onClose).catch(e => setErr(String(e)))} title="System, Browser, Stream, Music, Game, AUX">Add default channels</button>
+      </div>
     </Modal>
   );
 }
 
-/** Create an output (mix) and link it to a real or virtual playback device. */
-export function AddMix({ onClose }: { onClose: () => void }) {
-  const { sinks, addSink } = useStore();
+/** What's inside a channel: add/remove apps, inputs and other channels. */
+export function MembersDialog({ id, onClose }: { id: number; onClose: () => void }) {
+  const node = useStore(s => s.sources.find(n => n.id === id));
+  const sources = useStore(s => s.sources);
+  const waiting = useStore(s => s.waiting);
+  const [err, setErr] = useState<string | null>(null);
+  if (!node) return null;
+  const members = node.members ?? [];
+  const apply = (next: Member[]) => setMembers(id, next).catch(e => setErr(String(e)));
+  const label = (m: Member) => (m.type === "input" ? m.name : sources.find(n => n.uid === m.uid)?.name ?? "(removed channel)");
+
+  return (
+    <Modal title={node.name} onClose={onClose}>
+      {err && <div className="merr">{err}</div>}
+      <h4>In this channel</h4>
+      {members.length === 0 && <div className="mempty">Empty. Add apps, inputs or other channels below.</div>}
+      {members.map((m, i) => (
+        <div key={i} className="mmember">
+          <span>
+            {m.type === "channel" ? "🎚 " : m.kind === "mic" ? "🎙 " : m.kind === "system" ? "🖥 " : "▶ "}{label(m)}
+            {m.type === "input" && m.missing && <em className="bad"> not found</em>}
+            {m.type === "input" && m.inputId !== undefined && waiting[m.inputId] && <em className="wait"> waiting for app</em>}
+          </span>
+          <button className="icon" title="Remove" onClick={() => apply(members.filter((_, j) => j !== i))}>×</button>
+        </div>
+      ))}
+      <h4>Add another channel</h4>
+      {eligibleChannels(id).filter(c => !members.some(m => m.type === "channel" && m.uid === c.uid)).map(c => (
+        <button key={c.uid} className="mitem" onClick={() => apply([...members, { type: "channel", uid: c.uid }])}>🎚 {c.name}</button>
+      ))}
+      {eligibleChannels(id).length === 0 && <div className="mempty">No other channels yet.</div>}
+      <SourceList taken={m => members.some(x => sameInput(x, m))} onPick={m => apply([...members, m])} />
+    </Modal>
+  );
+}
+
+/** "+ output": a named output, optionally linked to a physical (or virtual) playback device. */
+export function CreateMix({ onClose }: { onClose: () => void }) {
+  const n = useStore(s => s.sinks.length);
   const [cat, setCat] = useState<Catalog | null>(null);
   const [name, setName] = useState("");
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { listCatalog().then(setCat).catch(e => setErr(String(e))); }, []);
-
-  const pick = async (id: string, devName: string) => {
-    try {
-      const n = await addMix(id, name.trim() || devName);
-      addSink({ id: n.id, name: n.name, kind: "mix", deviceId: id, sub: devName });
-      onClose();
-    } catch (e) { setErr(String(e)); }
+  const pick = async (device: { id: string; name: string } | null) => {
+    try { await newMix(name.trim() || device?.name || `Output ${n + 1}`, device); onClose(); }
+    catch (e) { setErr(String(e)); }
   };
-
   return (
-    <Modal title="Create output" onClose={onClose}>
+    <Modal title="Create virtual output" onClose={onClose}>
       {err && <div className="merr">{err}</div>}
-      <label className="mname">Name <input autoFocus value={name} placeholder="defaults to the device name" onChange={e => setName(e.target.value)} /></label>
-      <h4>Play to <small>hardware or virtual device</small></h4>
-      {cat?.renders.map(d => {
-        const taken = sinks.some(n => n.deviceId === d.id);
-        return <button key={d.id} className="mitem" disabled={taken} onClick={() => pick(d.id, d.name)}>🔈 {d.name}{taken && <em> added</em>}</button>;
-      })}
+      <label className="mname">Name <input autoFocus value={name} placeholder={`Output ${n + 1}`} onChange={e => setName(e.target.value)} /></label>
+      <h4>Play to <small>optional: you can change this any time</small></h4>
+      <button className="mitem" onClick={() => pick(null)}>◌ No physical output <small>(virtual only)</small></button>
+      {cat?.renders.map(d => <button key={d.id} className="mitem" onClick={() => pick(d)}>🔈 {d.name}</button>)}
+    </Modal>
+  );
+}
+
+/** Change which device an existing output plays to. */
+export function DeviceDialog({ id, onClose }: { id: number; onClose: () => void }) {
+  const node = useStore(s => s.sinks.find(n => n.id === id));
+  const [cat, setCat] = useState<Catalog | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { listCatalog().then(setCat).catch(e => setErr(String(e))); }, []);
+  if (!node) return null;
+  const pick = (d: { id: string; name: string } | null) => changeMixDevice(id, d).then(onClose).catch(e => setErr(String(e)));
+  return (
+    <Modal title={`${node.name} plays to`} onClose={onClose}>
+      {err && <div className="merr">{err}</div>}
+      <button className="mitem" disabled={!node.device} onClick={() => pick(null)}>◌ No physical output <small>(virtual only)</small></button>
+      {cat?.renders.map(d => <button key={d.id} className="mitem" disabled={node.device?.id === d.id} onClick={() => pick(d)}>🔈 {d.name}{node.device?.id === d.id && <em> current</em>}</button>)}
     </Modal>
   );
 }

@@ -1,7 +1,13 @@
 //! Live engine: owns WASAPI streams, a high-resolution mixer clock, and the core mixer.
 //!
-//! Source/sink indices are the UI's node ids. Streams are opened lazily when the first
-//! cable touches a device and closed when the last one is removed.
+//! Signal flow:
+//!   inputs (apps, microphones, system audio: one capture stream each)
+//!     -> channels (sum of their members; members may be inputs or other channels; then
+//!        effects, then channel gain/mute)
+//!     -> crosspoints (per channel x output gain) -> outputs (effects, soft limiter, device).
+//!
+//! Streams are opened lazily: an input only runs while some channel that contains it (directly or
+//! through nested channels) has a cable to an output, and an output device only while it has cables.
 
 mod ring;
 
@@ -10,11 +16,13 @@ pub use reroute_core::{Command, Effect, Meters};
 use reroute_wasapi::{find_pid_by_exe, spawn_capture, spawn_render, spawn_ticker, CaptureTarget, StreamHandle};
 pub use ring::RingStats;
 use ring::{push_slice, AdaptiveReader};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use rtrb::{Producer, RingBuffer};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// A capture input.
+#[derive(Clone, Debug)]
 pub enum SourceSpec {
     /// A capture device, or (with `loopback`) the mix of an output device.
     Device { device_id: String, loopback: bool },
@@ -22,20 +30,22 @@ pub enum SourceSpec {
     /// re-resolved from `exe` each time the stream opens, so restarting the app keeps working.
     App { exe: String, pid: u32 },
 }
-pub struct SinkSpec { pub device_id: String }
+
+/// An output (mix). `device_id: None` is a virtual-only mix: it is mixed and metered but plays nowhere
+/// until a physical device is assigned with `set_sink_device`.
+pub struct SinkSpec { pub device_id: Option<String> }
 
 /// Mixer block: 5 ms at 48 kHz.
 const BLOCK: usize = 240;
-/// Upper bound on sources (devices + apps); mixer buffers are preallocated for this many.
-pub const MAX_SOURCES: usize = 64;
-/// Upper bound on outputs (mixes).
+pub const MAX_INPUTS: usize = 64;
+pub const MAX_CHANNELS: usize = 64;
 pub const MAX_SINKS: usize = 32;
 const RING_FRAMES: usize = 16384;
 const SRC_TARGET: usize = 720;
 const SRC_BAND: usize = 480;
+const SMOOTH: f32 = 0.002;
 
 struct FxEntry { id: u32, bypass: bool, fx: Box<dyn Effect> }
-
 struct SinkSlot { prod: Producer<f32>, stats: Arc<RingStats> }
 
 /// Mixer-thread health.
@@ -63,11 +73,18 @@ fn snap(index: usize, s: &RingStats) -> RingSnapshot {
         trims: s.trims.load(Ordering::Relaxed), drops: s.drops.load(Ordering::Relaxed) }
 }
 
+/// Mixer-thread view of a channel.
+#[derive(Default, Clone)]
+struct ChanRt { members_in: Vec<usize>, members_ch: Vec<usize>, gain_t: f32, gain_cur: f32, mute: bool }
+
 struct Slots {
-    src: Vec<Option<AdaptiveReader>>,
+    inputs: Vec<Option<AdaptiveReader>>,
+    chans: Vec<ChanRt>,
+    /// Channels to compute, members before the channels that contain them.
+    order: Vec<usize>,
     sink: Vec<Option<SinkSlot>>,
-    /// Insert chains, run in order. Sources: before the mixer. Sinks: after it.
-    src_fx: Vec<Vec<FxEntry>>,
+    /// Insert chains, run in order. Channels: before gain. Outputs: after the mixer.
+    chan_fx: Vec<Vec<FxEntry>>,
     sink_fx: Vec<Vec<FxEntry>>,
 }
 
@@ -78,15 +95,21 @@ pub enum Side { Source, Sink }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FxId(pub u32);
 
+#[derive(Default, Clone)]
+struct Chan { used: bool, members_in: Vec<usize>, members_ch: Vec<usize> }
+
 struct Inner {
     next_fx: u32,
-    sources: Vec<SourceSpec>,
+    inputs: Vec<Option<SourceSpec>>,
+    chans: Vec<Chan>,
     sinks: Vec<SinkSpec>,
+    free_sinks: Vec<usize>,
     handle: MixerHandle,
+    /// Cables: (channel, output).
     xp: HashSet<(usize, usize)>,
-    src_streams: HashMap<usize, StreamHandle>,
-    /// Process id each app source's stream was opened for.
-    src_pid: HashMap<usize, u32>,
+    in_streams: HashMap<usize, StreamHandle>,
+    /// Process id each app input's stream was opened for.
+    in_pid: HashMap<usize, u32>,
     sink_streams: HashMap<usize, StreamHandle>,
 }
 
@@ -98,118 +121,291 @@ pub struct Engine {
     _ticker: StreamHandle,
 }
 
+impl Inner {
+    fn reachable_inputs(&self, c: usize) -> HashSet<usize> {
+        let (mut seen, mut ins, mut stack) = (HashSet::new(), HashSet::new(), vec![c]);
+        while let Some(x) = stack.pop() {
+            if !seen.insert(x) { continue; }
+            ins.extend(self.chans[x].members_in.iter().copied());
+            stack.extend(self.chans[x].members_ch.iter().copied());
+        }
+        ins
+    }
+
+    /// Would any cable now carry a device's own system-audio back into that device?
+    fn check_loops(&self) -> Result<(), String> {
+        for &(c, k) in &self.xp {
+            let Some(dev) = &self.sinks[k].device_id else { continue };
+            for i in self.reachable_inputs(c) {
+                if matches!(&self.inputs[i], Some(SourceSpec::Device { device_id, loopback: true }) if device_id == dev) {
+                    return Err("that would feed a device's own output back into itself".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Does `target` (transitively) contain `c`? Adding `c` as a member of `target` would then loop.
+    fn contains_channel(&self, target: usize, c: usize) -> bool {
+        let (mut seen, mut stack) = (HashSet::new(), vec![target]);
+        while let Some(x) = stack.pop() {
+            if x == c { return true; }
+            if !seen.insert(x) { continue; }
+            stack.extend(self.chans[x].members_ch.iter().copied());
+        }
+        false
+    }
+}
+
 impl Engine {
-    pub fn new(sources: Vec<SourceSpec>, sinks: Vec<SinkSpec>) -> Result<Engine, String> {
-        if sources.len() > MAX_SOURCES || sinks.len() > MAX_SINKS { return Err("too many sources or sinks".into()); }
-        let (n_src, n_sink) = (MAX_SOURCES, MAX_SINKS);
-        let (mut mixer, handle) = Mixer::new(n_src, n_sink);
+    /// `inputs` pre-registers capture inputs (ids 0..n); channels and outputs are added at runtime.
+    pub fn new(inputs: Vec<SourceSpec>, sinks: Vec<SinkSpec>) -> Result<Engine, String> {
+        if inputs.len() > MAX_INPUTS || sinks.len() > MAX_SINKS { return Err("too many inputs or outputs".into()); }
+        let (mut mixer, handle) = Mixer::new(MAX_CHANNELS, MAX_SINKS);
         let meters = handle.meters.clone();
         let slots = Arc::new(Mutex::new(Slots {
-            src: (0..n_src).map(|_| None).collect(),
-            sink: (0..n_sink).map(|_| None).collect(),
-            src_fx: (0..n_src).map(|_| Vec::new()).collect(),
-            sink_fx: (0..n_sink).map(|_| Vec::new()).collect(),
+            inputs: (0..MAX_INPUTS).map(|_| None).collect(),
+            chans: (0..MAX_CHANNELS).map(|_| ChanRt { gain_t: 1.0, gain_cur: 1.0, ..Default::default() }).collect(),
+            order: Vec::new(),
+            sink: (0..MAX_SINKS).map(|_| None).collect(),
+            chan_fx: (0..MAX_CHANNELS).map(|_| Vec::new()).collect(),
+            sink_fx: (0..MAX_SINKS).map(|_| Vec::new()).collect(),
         }));
 
         let slots2 = slots.clone();
-        let mut ins = vec![vec![0.0f32; BLOCK * CHANNELS]; n_src];
-        let mut outs = vec![vec![0.0f32; BLOCK * CHANNELS]; n_sink];
+        let mut leaf = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_INPUTS];
+        let mut ch_out = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_CHANNELS];
+        let mut outs = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_SINKS];
         let tick_stats = Arc::new(TickStats::default());
         let ts = tick_stats.clone();
         let ticker = spawn_ticker(5_000, move |behind| {
             let began = std::time::Instant::now();
             ts.ticks.fetch_add(1, Ordering::Relaxed);
             if behind > 0 { ts.late.fetch_add(1, Ordering::Relaxed); ts.max_behind.fetch_max(behind, Ordering::Relaxed); }
-            let mut s = slots2.lock().unwrap();
-            for (i, buf) in ins.iter_mut().enumerate() {
-                match &mut s.src[i] {
-                    Some(r) => r.pull(buf, SRC_TARGET, SRC_BAND),
-                    None => buf.fill(0.0),
-                }
-                for e in s.src_fx[i].iter_mut().filter(|e| !e.bypass) { e.fx.process(buf); }
+            let mut guard = slots2.lock().unwrap();
+            let s = &mut *guard;
+
+            for (i, r) in s.inputs.iter_mut().enumerate() {
+                if let Some(r) = r { r.pull(&mut leaf[i], SRC_TARGET, SRC_BAND); }
             }
-            mixer.process_n(BLOCK, &ins, &mut outs);
+            for b in ch_out.iter_mut() { b.fill(0.0); }
+
+            // Channels: sum members -> effects -> gain/mute. `order` puts members before their containers.
+            for oi in 0..s.order.len() {
+                let c = s.order[oi];
+                let mut buf = std::mem::take(&mut ch_out[c]);
+                for mi in 0..s.chans[c].members_in.len() {
+                    let i = s.chans[c].members_in[mi];
+                    if s.inputs[i].is_some() { for (d, x) in buf.iter_mut().zip(&leaf[i]) { *d += *x; } }
+                }
+                for mi in 0..s.chans[c].members_ch.len() {
+                    let m = s.chans[c].members_ch[mi];
+                    for (d, x) in buf.iter_mut().zip(&ch_out[m]) { *d += *x; }
+                }
+                for e in s.chan_fx[c].iter_mut().filter(|e| !e.bypass) { e.fx.process(&mut buf); }
+                let rt = &mut s.chans[c];
+                let t = if rt.mute { 0.0 } else { rt.gain_t };
+                let mut g = rt.gain_cur;
+                for frame in buf.chunks_exact_mut(CHANNELS) {
+                    g += (t - g) * SMOOTH;
+                    for x in frame.iter_mut() { *x *= g; }
+                }
+                rt.gain_cur = g;
+                ch_out[c] = buf;
+            }
+
+            mixer.process_n(BLOCK, &ch_out, &mut outs);
             for (k, buf) in outs.iter_mut().enumerate() {
                 for e in s.sink_fx[k].iter_mut().filter(|e| !e.bypass) { e.fx.process(buf); }
                 if let Some(sl) = &mut s.sink[k] {
-                    soft_clip(buf); // last stage: several sources summing past full scale must not hard-clip at the device
+                    soft_clip(buf); // last stage: sources summing past full scale must not hard-clip at the device
                     push_slice(&mut sl.prod, buf, &sl.stats);
                 }
             }
             ts.max_work_us.fetch_max(began.elapsed().as_micros() as u32, Ordering::Relaxed);
         })?;
 
+        let mut ins: Vec<Option<SourceSpec>> = inputs.into_iter().map(Some).collect();
+        ins.resize(MAX_INPUTS, None);
         Ok(Engine {
             slots, meters, tick_stats, _ticker: ticker,
-            inner: Mutex::new(Inner { next_fx: 0, sources, sinks, handle, xp: HashSet::new(), src_streams: HashMap::new(), src_pid: HashMap::new(), sink_streams: HashMap::new() }),
+            inner: Mutex::new(Inner {
+                next_fx: 0, inputs: ins, chans: vec![Chan::default(); MAX_CHANNELS], sinks, free_sinks: Vec::new(), handle,
+                xp: HashSet::new(), in_streams: HashMap::new(), in_pid: HashMap::new(), sink_streams: HashMap::new(),
+            }),
         })
     }
 
+    // ---- commands ---------------------------------------------------------------------------
+
     pub fn send(&self, cmd: Command) -> Result<(), String> {
         let mut g = self.inner.lock().unwrap();
-        if let Command::SetCrosspoint { src, sink, db } = cmd {
-            let (s, k) = (src.0 as usize, sink.0 as usize);
-            if s >= g.sources.len() || k >= g.sinks.len() { return Err("unknown source or sink".into()); }
-            if db.is_some() {
-                if matches!(&g.sources[s], SourceSpec::Device { device_id, loopback: true } if *device_id == g.sinks[k].device_id) {
-                    return Err("that would feed a device's own output back into itself".into());
+        match cmd {
+            Command::SetCrosspoint { src, sink, db } => {
+                let (c, k) = (src.0 as usize, sink.0 as usize);
+                if c >= MAX_CHANNELS || !g.chans[c].used || k >= g.sinks.len() { return Err("unknown channel or output".into()); }
+                if db.is_some() {
+                    let fresh = g.xp.insert((c, k));
+                    if let Err(e) = g.check_loops() { if fresh { g.xp.remove(&(c, k)); } return Err(e); }
+                    if let Err(e) = self.ensure_sink(&mut g, k) { if fresh { g.xp.remove(&(c, k)); } return Err(e); }
+                    g.handle.send(cmd);
+                    self.refresh(&mut g);
+                } else {
+                    g.xp.remove(&(c, k));
+                    g.handle.send(cmd);
+                    if !g.xp.iter().any(|&(_, b)| b == k) { self.release_sink(&mut g, k); }
+                    self.refresh(&mut g);
                 }
-                self.ensure_source(&mut g, s)?;
-                self.ensure_sink(&mut g, k)?;
-                g.xp.insert((s, k));
-                g.handle.send(cmd);
-            } else {
-                g.xp.remove(&(s, k));
-                g.handle.send(cmd);
-                if !g.xp.iter().any(|&(a, _)| a == s) { self.release_source(&mut g, s); }
-                if !g.xp.iter().any(|&(_, b)| b == k) { self.release_sink(&mut g, k); }
             }
-        } else {
-            g.handle.send(cmd);
+            // Channel gain/mute live in the engine (so nested channels see the post-fader level).
+            Command::SetSourceGain { src, db } => {
+                if let Some(c) = self.slots.lock().unwrap().chans.get_mut(src.0 as usize) { c.gain_t = reroute_core::db_to_linear(db); }
+            }
+            Command::SetSourceMute { src, mute } => {
+                if let Some(c) = self.slots.lock().unwrap().chans.get_mut(src.0 as usize) { c.mute = mute; }
+            }
+            other => { g.handle.send(other); }
         }
         Ok(())
     }
 
-    fn ensure_source(&self, g: &mut Inner, s: usize) -> Result<(), String> {
-        // An app source follows the app: if it quit, stop; if it restarted (new pid), re-attach.
-        let app_pid = match &g.sources[s] {
+    // ---- inputs -----------------------------------------------------------------------------
+
+    /// Register a capture input (it only runs while a connected channel contains it).
+    pub fn add_input(&self, spec: SourceSpec) -> Result<u32, String> {
+        let mut g = self.inner.lock().unwrap();
+        let i = g.inputs.iter().position(|s| s.is_none()).ok_or("input limit reached")?;
+        g.inputs[i] = Some(spec);
+        Ok(i as u32)
+    }
+
+    /// Open/close input streams to match what's reachable from connected channels.
+    /// Returns inputs that couldn't open (typically an app that isn't running).
+    fn refresh(&self, g: &mut Inner) -> Vec<usize> {
+        let active: Vec<usize> = g.xp.iter().map(|&(c, _)| c).collect();
+        let mut needed = HashSet::new();
+        for c in active { needed.extend(g.reachable_inputs(c)); }
+        let running: Vec<usize> = g.in_streams.keys().copied().collect();
+        for i in running { if !needed.contains(&i) { self.release_input(g, i); } }
+        let mut failed = Vec::new();
+        for i in needed { if self.ensure_input(g, i).is_err() { failed.push(i); } }
+        failed.sort_unstable();
+        failed
+    }
+
+    /// Periodic maintenance (call every few seconds): reattaches apps that restarted and retries
+    /// inputs that failed. Returns the ids of inputs that are still waiting.
+    pub fn refresh_streams(&self) -> Vec<u32> {
+        let mut g = self.inner.lock().unwrap();
+        self.refresh(&mut g).into_iter().map(|i| i as u32).collect()
+    }
+
+    fn ensure_input(&self, g: &mut Inner, i: usize) -> Result<(), String> {
+        let Some(spec) = g.inputs[i].clone() else { return Ok(()) };
+        // An app input follows the app: if it quit, stop; if it restarted (new pid), re-attach.
+        let app_pid = match &spec {
             SourceSpec::App { exe, .. } => match find_pid_by_exe(exe) {
                 Some(pid) => Some(pid),
-                None => { self.release_source(g, s); return Err("couldn't capture that app (is it running?): not running".into()); }
+                None => { self.release_input(g, i); return Err("app not running".into()); }
             },
             _ => None,
         };
-        let same_pid = app_pid.is_none() || g.src_pid.get(&s) == app_pid.as_ref();
-        if same_pid && g.src_streams.get(&s).is_some_and(|h| h.is_alive()) { return Ok(()); }
-        self.release_source(g, s);
+        let same_pid = app_pid.is_none() || g.in_pid.get(&i) == app_pid.as_ref();
+        if same_pid && g.in_streams.get(&i).is_some_and(|h| h.is_alive()) { return Ok(()); }
+        self.release_input(g, i);
         let (prod, cons) = RingBuffer::<f32>::new(RING_FRAMES * CHANNELS);
         let mut prod = prod;
         let stats = Arc::new(RingStats::default());
         let cap_stats = stats.clone();
-        let target = match &g.sources[s] {
+        let target = match &spec {
             SourceSpec::Device { device_id, loopback } => CaptureTarget::Device { id: device_id.clone(), loopback: *loopback },
             SourceSpec::App { pid, .. } => CaptureTarget::Process { pid: app_pid.unwrap_or(*pid) },
         };
-        let h = spawn_capture(target, move |d| push_slice(&mut prod, d, &cap_stats))
-            .map_err(|e| if matches!(&g.sources[s], SourceSpec::App { .. }) { format!("couldn't capture that app (is it running?): {e}") } else { e })?;
-        self.slots.lock().unwrap().src[s] = Some(AdaptiveReader::new(cons, stats));
-        g.src_streams.insert(s, h);
-        match app_pid { Some(p) => { g.src_pid.insert(s, p); } None => { g.src_pid.remove(&s); } }
+        let h = spawn_capture(target, move |d| push_slice(&mut prod, d, &cap_stats))?;
+        self.slots.lock().unwrap().inputs[i] = Some(AdaptiveReader::new(cons, stats));
+        g.in_streams.insert(i, h);
+        match app_pid { Some(p) => { g.in_pid.insert(i, p); } None => { g.in_pid.remove(&i); } }
         Ok(())
     }
 
-    fn release_source(&self, g: &mut Inner, s: usize) {
-        self.slots.lock().unwrap().src[s] = None;
-        g.src_streams.remove(&s); // drop joins the thread
+    fn release_input(&self, g: &mut Inner, i: usize) {
+        self.slots.lock().unwrap().inputs[i] = None;
+        g.in_streams.remove(&i); // drop joins the thread
     }
 
+    // ---- channels ---------------------------------------------------------------------------
+
+    pub fn add_channel(&self) -> Result<u32, String> {
+        let mut g = self.inner.lock().unwrap();
+        let c = g.chans.iter().position(|c| !c.used).ok_or("channel limit reached")?;
+        g.chans[c] = Chan { used: true, ..Default::default() };
+        let mut s = self.slots.lock().unwrap();
+        s.chans[c] = ChanRt { gain_t: 1.0, gain_cur: 1.0, ..Default::default() };
+        self.rebuild_order(&g, &mut s);
+        Ok(c as u32)
+    }
+
+    /// Set what a channel is made of: capture inputs and other channels. Rejects loops.
+    pub fn set_members(&self, id: u32, inputs: Vec<u32>, channels: Vec<u32>) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap();
+        let c = id as usize;
+        if c >= MAX_CHANNELS || !g.chans[c].used { return Err("unknown channel".into()); }
+        let ins: Vec<usize> = inputs.iter().map(|&i| i as usize).collect();
+        let chs: Vec<usize> = channels.iter().map(|&i| i as usize).collect();
+        if ins.iter().any(|&i| i >= MAX_INPUTS || g.inputs[i].is_none()) { return Err("unknown input".into()); }
+        if chs.iter().any(|&m| m >= MAX_CHANNELS || !g.chans[m].used) { return Err("unknown channel".into()); }
+        if chs.iter().any(|&m| m == c || g.contains_channel(m, c)) { return Err("a channel can't contain itself".into()); }
+        let old = std::mem::replace(&mut g.chans[c], Chan { used: true, members_in: ins.clone(), members_ch: chs.clone() });
+        if let Err(e) = g.check_loops() { g.chans[c] = old; return Err(e); }
+        {
+            let mut s = self.slots.lock().unwrap();
+            s.chans[c].members_in = ins;
+            s.chans[c].members_ch = chs;
+            self.rebuild_order(&g, &mut s);
+        }
+        self.refresh(&mut g);
+        Ok(())
+    }
+
+    /// Free a channel. Its cables and effects should already be removed by the caller.
+    pub fn remove_channel(&self, id: u32) {
+        let mut g = self.inner.lock().unwrap();
+        let c = id as usize;
+        if c >= MAX_CHANNELS || !g.chans[c].used { return; }
+        g.xp.retain(|&(a, _)| a != c);
+        g.chans[c] = Chan::default();
+        for ch in g.chans.iter_mut() { ch.members_ch.retain(|&m| m != c); }
+        {
+            let mut s = self.slots.lock().unwrap();
+            s.chans[c] = ChanRt { gain_t: 1.0, gain_cur: 1.0, ..Default::default() };
+            for (i, ch) in g.chans.iter().enumerate() { s.chans[i].members_ch = ch.members_ch.clone(); }
+            self.rebuild_order(&g, &mut s);
+        }
+        self.refresh(&mut g);
+    }
+
+    /// Topological order of used channels (members first).
+    fn rebuild_order(&self, g: &Inner, s: &mut Slots) {
+        fn visit(g: &Inner, c: usize, seen: &mut HashSet<usize>, out: &mut Vec<usize>) {
+            if !seen.insert(c) { return; }
+            for &m in &g.chans[c].members_ch { visit(g, m, seen, out); }
+            out.push(c);
+        }
+        let (mut seen, mut out) = (HashSet::new(), Vec::new());
+        for c in 0..g.chans.len() { if g.chans[c].used { visit(g, c, &mut seen, &mut out); } }
+        s.order = out;
+    }
+
+    // ---- outputs ----------------------------------------------------------------------------
+
     fn ensure_sink(&self, g: &mut Inner, k: usize) -> Result<(), String> {
+        let Some(device_id) = g.sinks[k].device_id.clone() else { return Ok(()); }; // virtual-only mix: nothing to play to
         if g.sink_streams.get(&k).is_some_and(|h| h.is_alive()) { return Ok(()); }
         self.release_sink(g, k);
         let (prod, cons) = RingBuffer::<f32>::new(RING_FRAMES * CHANNELS);
         let stats = Arc::new(RingStats::default());
         let mut reader = AdaptiveReader::new(cons, stats.clone());
-        let h = spawn_render(g.sinks[k].device_id.clone(), move |buf| {
+        let h = spawn_render(device_id, move |buf| {
             let n = buf.len() / CHANNELS;
             reader.pull(buf, n + n / 2 + BLOCK / 2, n);
         })?;
@@ -223,22 +419,49 @@ impl Engine {
         g.sink_streams.remove(&k);
     }
 
-    /// Add a source at runtime (e.g. a newly seen app). Returns its id.
-    pub fn add_source(&self, spec: SourceSpec) -> Result<u32, String> {
+    /// Add an output at runtime. Returns its id.
+    pub fn add_sink(&self, spec: SinkSpec) -> Result<u32, String> {
         let mut g = self.inner.lock().unwrap();
-        if g.sources.len() >= MAX_SOURCES { return Err("source limit reached".into()); }
-        g.sources.push(spec);
-        Ok(g.sources.len() as u32 - 1)
+        if let Some(i) = g.free_sinks.pop() { g.sinks[i] = spec; return Ok(i as u32); }
+        if g.sinks.len() >= MAX_SINKS { return Err("output limit reached".into()); }
+        g.sinks.push(spec);
+        Ok(g.sinks.len() as u32 - 1)
     }
 
-    /// Append an effect to a source's or sink's insert chain.
+    /// Point an output at a physical/virtual device, or `None` for virtual-only.
+    pub fn set_sink_device(&self, id: u32, device_id: Option<String>) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap();
+        let k = id as usize;
+        if k >= g.sinks.len() { return Err("unknown output".into()); }
+        let old = std::mem::replace(&mut g.sinks[k].device_id, device_id);
+        if let Err(e) = g.check_loops() { g.sinks[k].device_id = old; return Err(e); }
+        self.release_sink(&mut g, k);
+        if g.xp.iter().any(|&(_, b)| b == k) { self.ensure_sink(&mut g, k)?; }
+        Ok(())
+    }
+
+    /// Free an output for reuse. Its cables must already be removed.
+    pub fn remove_sink(&self, id: u32) {
+        let mut g = self.inner.lock().unwrap();
+        let k = id as usize;
+        if k >= g.sinks.len() { return; }
+        g.xp.retain(|&(_, b)| b != k);
+        self.release_sink(&mut g, k);
+        g.sinks[k].device_id = None;
+        if !g.free_sinks.contains(&k) { g.free_sinks.push(k); }
+        self.refresh(&mut g);
+    }
+
+    // ---- effects ----------------------------------------------------------------------------
+
+    /// Append an effect to a channel's or output's insert chain.
     pub fn add_fx(&self, side: Side, index: usize, fx: Box<dyn Effect>) -> Result<FxId, String> {
         let mut g = self.inner.lock().unwrap();
         g.next_fx += 1;
         let id = g.next_fx;
         let mut s = self.slots.lock().unwrap();
-        let chain = match side { Side::Source => s.src_fx.get_mut(index), Side::Sink => s.sink_fx.get_mut(index) }
-            .ok_or("unknown source or sink")?;
+        let chain = match side { Side::Source => s.chan_fx.get_mut(index), Side::Sink => s.sink_fx.get_mut(index) }
+            .ok_or("unknown channel or output")?;
         chain.push(FxEntry { id, bypass: false, fx });
         Ok(FxId(id))
     }
@@ -247,7 +470,7 @@ impl Engine {
     pub fn remove_fx(&self, id: FxId) -> Option<Box<dyn Effect>> {
         let mut guard = self.slots.lock().unwrap();
         let s = &mut *guard;
-        for chain in s.src_fx.iter_mut().chain(s.sink_fx.iter_mut()) {
+        for chain in s.chan_fx.iter_mut().chain(s.sink_fx.iter_mut()) {
             if let Some(pos) = chain.iter().position(|e| e.id == id.0) { return Some(chain.remove(pos).fx); }
         }
         None
@@ -256,12 +479,14 @@ impl Engine {
     pub fn set_fx_bypass(&self, id: FxId, bypass: bool) {
         let mut guard = self.slots.lock().unwrap();
         let s = &mut *guard;
-        for e in s.src_fx.iter_mut().chain(s.sink_fx.iter_mut()).flat_map(|c| c.iter_mut()) {
+        for e in s.chan_fx.iter_mut().chain(s.sink_fx.iter_mut()).flat_map(|c| c.iter_mut()) {
             if e.id == id.0 { e.bypass = bypass; }
         }
     }
 
-    /// Health counters since start (for diagnostics and the CLI `--stats`).
+    // ---- diagnostics ------------------------------------------------------------------------
+
+    /// Health counters since start.
     pub fn stats(&self) -> EngineStats {
         let t = &self.tick_stats;
         let s = self.slots.lock().unwrap();
@@ -270,29 +495,58 @@ impl Engine {
             late_ticks: t.late.load(Ordering::Relaxed),
             max_behind: t.max_behind.load(Ordering::Relaxed),
             max_work_us: t.max_work_us.load(Ordering::Relaxed),
-            sources: s.src.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| snap(i, &r.stats))).collect(),
+            sources: s.inputs.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| snap(i, &r.stats))).collect(),
             sinks: s.sink.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| snap(i, &r.stats))).collect(),
         }
     }
 
-    /// Add an output at runtime. Returns its id.
-    pub fn add_sink(&self, spec: SinkSpec) -> Result<u32, String> {
-        let mut g = self.inner.lock().unwrap();
-        if g.sinks.len() >= MAX_SINKS { return Err("output limit reached".into()); }
-        g.sinks.push(spec);
-        Ok(g.sinks.len() as u32 - 1)
-    }
-
     pub fn sink_count(&self) -> usize { self.inner.lock().unwrap().sinks.len() }
 
-    pub fn source_count(&self) -> usize { self.inner.lock().unwrap().sources.len() }
-
-    /// Ids of streams that are currently open (for diagnostics/UI).
-    pub fn active(&self) -> (Vec<usize>, Vec<usize>) {
-        let g = self.inner.lock().unwrap();
-        (g.src_streams.keys().copied().collect(), g.sink_streams.keys().copied().collect())
+    /// One past the highest channel id in use (bound for iterating channel meters).
+    pub fn source_count(&self) -> usize {
+        self.inner.lock().unwrap().chans.iter().rposition(|c| c.used).map_or(0, |i| i + 1)
     }
 }
 
 pub fn src(i: u32) -> SourceId { SourceId(i) }
 pub fn sink(i: u32) -> SinkId { SinkId(i) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine() -> Engine { Engine::new(vec![], vec![SinkSpec { device_id: None }]).unwrap() }
+
+    #[test]
+    fn channels_nest_and_loops_are_rejected() {
+        let e = engine();
+        let (a, b, c) = (e.add_channel().unwrap(), e.add_channel().unwrap(), e.add_channel().unwrap());
+        assert!(e.set_members(a, vec![], vec![b]).is_ok(), "a contains b");
+        assert!(e.set_members(b, vec![], vec![c]).is_ok(), "b contains c");
+        assert!(e.set_members(c, vec![], vec![a]).is_err(), "c containing a would loop");
+        assert!(e.set_members(a, vec![], vec![a]).is_err(), "self-containment");
+        assert!(e.set_members(a, vec![9], vec![]).is_err(), "unknown input");
+    }
+
+    #[test]
+    fn removing_a_channel_detaches_it_from_containers() {
+        let e = engine();
+        let (a, b) = (e.add_channel().unwrap(), e.add_channel().unwrap());
+        e.set_members(a, vec![], vec![b]).unwrap();
+        e.remove_channel(b);
+        // b is free again and can be re-created without being a member of a
+        let b2 = e.add_channel().unwrap();
+        assert_eq!(b, b2);
+        assert!(e.set_members(b2, vec![], vec![a]).is_ok(), "no stale a->b edge, so b can now contain a");
+    }
+
+    #[test]
+    fn cables_need_real_channels() {
+        let e = engine();
+        let bad = Command::SetCrosspoint { src: src(5), sink: sink(0), db: Some(0.0) };
+        assert!(e.send(bad).is_err());
+        let a = e.add_channel().unwrap();
+        let ok = Command::SetCrosspoint { src: src(a), sink: sink(0), db: Some(0.0) };
+        assert!(e.send(ok).is_ok(), "virtual-only output needs no device");
+    }
+}

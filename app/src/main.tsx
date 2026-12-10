@@ -5,7 +5,7 @@ import { Matrix } from "./components/Matrix";
 import { Strips } from "./components/Strips";
 import { startMockMeters, useStore } from "./store";
 import { UpdateBanner } from "./components/UpdateBanner";
-import { Health, initEngine, inTauri, onHealth, onMeters } from "./engine";
+import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { restoreLayout, startAutosave } from "./persist";
 import "./styles.css";
 
@@ -32,7 +32,8 @@ function App() {
       .then(cat => restoreLayout(cat))
       .then(() => { if (!cancelled) stopSave = startAutosave(); })
       .catch(e => useStore.setState({ error: String(e) }));
-    const revive = setInterval(() => useStore.getState().revive(), 3000);
+    // Every few seconds: reattach apps that restarted, and learn which app inputs are still waiting.
+    const revive = setInterval(() => refreshStreams().then(ids => useStore.getState().setWaiting(ids)).catch(() => {}), 3000);
     onMeters((src, sink) => {
       setMeters(Object.fromEntries(src.map((v, i) => [i, v])), Object.fromEntries(sink.map((v, i) => [i, v])));
     }).then(u => { if (cancelled) u(); else unlisten = u; });
@@ -44,8 +45,8 @@ function App() {
       <header>
         <h1>Re-Route</h1>
         <nav>
-          <button className={view === "cables" ? "active" : ""} onClick={() => setView("cables")}>Cables</button>
           <button className={view === "matrix" ? "active" : ""} onClick={() => setView("matrix")}>Matrix</button>
+          <button className={view === "cables" ? "active" : ""} onClick={() => setView("cables")}>Cables</button>
         </nav>
         <UpdateBanner />
         {health && (() => {

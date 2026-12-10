@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 /// Mirrors the TypeScript `Command` in app/src/engine.ts.
 #[derive(Deserialize, Debug)]
@@ -32,10 +34,6 @@ impl From<Command> for EngineCommand {
         }
     }
 }
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct NodeInfo { id: u32, name: String, kind: &'static str, device_id: String }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -64,12 +62,10 @@ struct FxRecord { target: EditorTarget, editor: Option<Editor> }
 #[derive(Default)]
 struct EngineState {
     plugins: Mutex<Vec<PluginInfo>>,
+    /// "kind:key" -> input id.
+    inputs: Mutex<HashMap<String, u32>>,
     fx: Mutex<Option<UiThread<HashMap<u32, FxRecord>>>>,
     engine: Mutex<Option<Arc<Engine>>>,
-    /// "kind:key" -> source id, so re-adding the same input returns the same node.
-    channels: Mutex<HashMap<String, u32>>,
-    /// device id -> sink id.
-    mixes: Mutex<HashMap<String, u32>>,
 }
 
 #[derive(Serialize)]
@@ -234,36 +230,74 @@ fn list_apps() -> Result<Vec<AppInfo>, String> {
         .collect())
 }
 
-/// Create a channel (input). `kind`: "mic" (key = capture device id), "system" (key = output device id,
-/// captures what that output plays) or "app" (key = exe name). Idempotent per (kind, key).
+/// Create a channel: a virtual strip that mixes its members (apps, devices, other channels).
 #[tauri::command]
-fn add_channel(kind: String, key: String, pid: u32, name: String, state: State<EngineState>) -> Result<NodeInfo, String> {
-    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
-    let mut map = state.channels.lock().unwrap();
-    let map_key = format!("{kind}:{key}");
-    let (spec, kind_static) = match kind.as_str() {
-        "mic" => (SourceSpec::Device { device_id: key.clone(), loopback: false }, "mic"),
-        "system" => (SourceSpec::Device { device_id: key.clone(), loopback: true }, "system"),
-        "app" => (SourceSpec::App { exe: key.clone(), pid }, "app"),
-        _ => return Err("unknown channel kind".into()),
-    };
-    let id = match map.get(&map_key) {
-        Some(&id) => id,
-        None => { let id = engine.add_source(spec)?; map.insert(map_key, id); id }
-    };
-    Ok(NodeInfo { id, name, kind: kind_static, device_id: key })
+fn create_channel(state: State<EngineState>) -> Result<u32, String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.add_channel()
 }
 
-/// Create an output (mix) that plays to a device. Idempotent per device.
+/// Register a capture input and return its id (shared: the same app/device always maps to one input).
+/// `kind`: "mic" (key = capture device id), "system" (key = output device id; captures what it plays)
+/// or "app" (key = exe name).
 #[tauri::command]
-fn add_mix(device_id: String, name: String, state: State<EngineState>) -> Result<NodeInfo, String> {
+fn create_input(kind: String, key: String, pid: u32, state: State<EngineState>) -> Result<u32, String> {
     let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
-    let mut map = state.mixes.lock().unwrap();
-    let id = match map.get(&device_id) {
-        Some(&id) => id,
-        None => { let id = engine.add_sink(SinkSpec { device_id: device_id.clone() })?; map.insert(device_id.clone(), id); id }
+    let mut map = state.inputs.lock().unwrap();
+    let map_key = format!("{kind}:{key}");
+    if let Some(&id) = map.get(&map_key) { return Ok(id); }
+    let spec = match kind.as_str() {
+        "mic" => SourceSpec::Device { device_id: key, loopback: false },
+        "system" => SourceSpec::Device { device_id: key, loopback: true },
+        "app" => SourceSpec::App { exe: key, pid },
+        _ => return Err("unknown input kind".into()),
     };
-    Ok(NodeInfo { id, name, kind: "mix", device_id })
+    let id = engine.add_input(spec)?;
+    map.insert(map_key, id);
+    Ok(id)
+}
+
+/// Set what a channel is made of.
+#[tauri::command]
+fn set_channel_members(id: u32, inputs: Vec<u32>, channels: Vec<u32>, state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_members(id, inputs, channels)
+}
+
+/// Reattach inputs whose app restarted; returns input ids still waiting (e.g. app not running).
+#[tauri::command]
+fn refresh_streams(state: State<EngineState>) -> Result<Vec<u32>, String> {
+    Ok(state.engine.lock().unwrap().clone().ok_or("engine not started")?.refresh_streams())
+}
+
+#[tauri::command]
+fn remove_channel(id: u32, state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_channel(id);
+    Ok(())
+}
+
+/// Create an output (mix). With no device it is virtual-only until one is assigned.
+#[tauri::command]
+fn create_mix(device_id: Option<String>, state: State<EngineState>) -> Result<u32, String> {
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    engine.add_sink(SinkSpec { device_id })
+}
+
+#[tauri::command]
+fn set_mix_device(id: u32, device_id: Option<String>, state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_sink_device(id, device_id)
+}
+
+#[tauri::command]
+fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_sink(id);
+    Ok(())
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
 }
 
 fn main() {
@@ -271,7 +305,38 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(EngineState::default())
-        .invoke_handler(tauri::generate_handler![load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, add_channel, add_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .setup(|app| {
+            // Closing the window hides it to the tray; audio keeps running. "Quit" in the tray menu exits.
+            let show = MenuItem::with_id(app, "show", "Show Re-Route", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Re-Route", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let mut tray = TrayIconBuilder::new()
+                .tooltip("Re-Route")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "show" => show_main(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, ev| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                        show_main(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
+            tray.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

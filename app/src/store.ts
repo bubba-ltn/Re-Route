@@ -1,28 +1,37 @@
 import { create } from "zustand";
-import { Command, inTauri, removeFx, sendCommand } from "./engine";
+import { Command, inTauri, removeChannel, removeFx, removeMix, sendCommand } from "./engine";
 
-export type Kind = "app" | "mic" | "system" | "mix" | "virtual-in" | "physical-out";
+/** A channel is a virtual strip that mixes its members: capture inputs (apps, mics, system audio) and other channels. */
+export type Member =
+  | { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string; pid?: number; inputId?: number; missing?: boolean }
+  | { type: "channel"; uid: string };
+export interface Device { id: string; name: string }
+
 export interface Node {
-  id: number;
+  id: number; // engine id (reused after removal)
+  uid: string; // stable identity, used for saving
   name: string;
-  kind: Kind;
-  /** Device id (mic / system / mix) or exe name (app): identifies what the node is bound to. */
-  deviceId?: string;
-  /** Secondary line, e.g. the output device a mix plays to. */
-  sub?: string;
+  kind: "channel" | "mix";
+  /** Channels: what it is made of. */
+  members?: Member[];
+  /** Mixes: physical/virtual device it plays to (null = virtual only). */
+  device?: Device | null;
+  /** Mixes: the chosen device isn't present right now (kept so it comes back when plugged in). */
+  missing?: boolean;
 }
 export interface FxSlot { id: number; name: string; bypass: boolean }
 
 export const key = (s: number, k: number) => `${s}:${k}`;
 const MUTE_DB = -90;
+export const uuid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
 interface State {
   sources: Node[]; // "channels" (inputs)
   sinks: Node[]; // "mixes" (outputs)
   xp: Record<string, number>; // present = connected; value = send gain in dB
   xpMute: Record<string, boolean>;
-  /** Cables to an app that isn't running right now; retried automatically (see revive). */
-  pending: Record<string, boolean>;
+  /** Engine input ids that couldn't start (an app that isn't running); retried every few seconds. */
+  waiting: Record<number, boolean>;
   srcGain: Record<number, number>;
   srcMute: Record<number, boolean>;
   sinkGain: Record<number, number>;
@@ -34,6 +43,7 @@ interface State {
 
   addSource: (n: Node) => void;
   addSink: (n: Node) => void;
+  patchNode: (side: "source" | "sink", id: number, patch: Partial<Node>) => void;
   removeSource: (id: number) => void;
   removeSink: (id: number) => void;
   connect: (s: number, k: number, db?: number) => void;
@@ -41,8 +51,7 @@ interface State {
   toggle: (s: number, k: number) => void;
   setXp: (s: number, k: number, db: number) => void;
   toggleXpMute: (s: number, k: number) => void;
-  /** Re-send cables from app channels so streams (re)attach when the app starts or restarts. */
-  revive: () => void;
+  setWaiting: (ids: number[]) => void;
   setSrcGain: (s: number, db: number) => void;
   setSrcMute: (s: number, m: boolean) => void;
   setSinkGain: (k: number, db: number) => void;
@@ -55,12 +64,10 @@ interface State {
 }
 
 // Browser-only demo content so the UI can be developed without the engine.
-const demoSources: Node[] = [
-  { id: 0, name: "Game", kind: "app" }, { id: 1, name: "Music", kind: "app" },
-  { id: 2, name: "Browser", kind: "app" }, { id: 3, name: "Microphone", kind: "mic" },
-];
+const demoSources: Node[] = ["System", "Browser", "Stream", "Music", "Game", "AUX"].map((name, id) => ({ id, uid: `d${id}`, name, kind: "channel" as const, members: id === 1 ? [{ type: "input" as const, kind: "app" as const, key: "brave", name: "Brave" }] : [] }));
 const demoSinks: Node[] = [
-  { id: 0, name: "Headphones", kind: "mix", sub: "Headphones" }, { id: 1, name: "Stream Mix", kind: "mix", sub: "Virtual cable" },
+  { id: 0, uid: "m0", name: "Monitor", kind: "mix", device: { id: "x", name: "Headphones" } },
+  { id: 1, uid: "m1", name: "Stream Mix", kind: "mix", device: null },
 ];
 
 export const useStore = create<State>((set, get) => {
@@ -69,37 +76,45 @@ export const useStore = create<State>((set, get) => {
     sendCommand(c).catch((e: unknown) => { revert?.(); set({ error: String(e) }); });
   const effective = (s: number, k: number) => (get().xpMute[key(s, k)] ? MUTE_DB : get().xp[key(s, k)] ?? 0);
   const dropCable = (s: number, k: number) => set(st => {
-    const xp = { ...st.xp }, xpMute = { ...st.xpMute }, pending = { ...st.pending };
-    delete xp[key(s, k)]; delete xpMute[key(s, k)]; delete pending[key(s, k)];
-    return { xp, xpMute, pending };
+    const xp = { ...st.xp }, xpMute = { ...st.xpMute };
+    delete xp[key(s, k)]; delete xpMute[key(s, k)];
+    return { xp, xpMute };
   });
 
   return {
     sources: inTauri ? [] : demoSources,
     sinks: inTauri ? [] : demoSinks,
-    xp: inTauri ? {} : { [key(0, 0)]: 0, [key(1, 0)]: -6, [key(2, 0)]: 0, [key(3, 1)]: 0, [key(0, 1)]: -6 },
-    xpMute: {}, pending: {}, srcGain: {}, srcMute: {}, sinkGain: {}, sinkMute: {}, srcMeter: {}, sinkMeter: {}, fx: {}, error: null,
+    xp: inTauri ? {} : { [key(3, 0)]: 0, [key(1, 0)]: -6, [key(4, 1)]: 0 },
+    xpMute: {}, waiting: {}, srcGain: {}, srcMute: {}, sinkGain: {}, sinkMute: {}, srcMeter: {}, sinkMeter: {}, fx: {}, error: null,
 
     clearError: () => set({ error: null }),
     addSource: n => set(st => (st.sources.some(x => x.id === n.id) ? {} : { sources: [...st.sources, n] })),
     addSink: n => set(st => (st.sinks.some(x => x.id === n.id) ? {} : { sinks: [...st.sinks, n] })),
+    patchNode: (side, id, patch) => set(st => {
+      const f = (list: Node[]) => list.map(n => (n.id === id ? { ...n, ...patch } : n));
+      return side === "source" ? { sources: f(st.sources) } : { sinks: f(st.sinks) };
+    }),
 
     removeSource: id => {
       const st = get();
       for (const k of Object.keys(st.xp)) { const [s, t] = k.split(":").map(Number); if (s === id) get().disconnect(s, t); }
       for (const f of st.fx[`source:${id}`] ?? []) removeFx(f.id).catch(() => {});
-      fire({ type: "setSourceGain", src: id, db: 0 }); fire({ type: "setSourceMute", src: id, mute: false });
+      if (inTauri) { fire({ type: "setSourceGain", src: id, db: 0 }); fire({ type: "setSourceMute", src: id, mute: false }); removeChannel(id).catch(() => {}); }
       set(s => {
+        const gone = s.sources.find(n => n.id === id);
         const fx = { ...s.fx }; delete fx[`source:${id}`];
         const srcGain = { ...s.srcGain }, srcMute = { ...s.srcMute }; delete srcGain[id]; delete srcMute[id];
-        return { sources: s.sources.filter(n => n.id !== id), fx, srcGain, srcMute };
+        const rest = s.sources.filter(n => n.id !== id).map(n =>
+          gone && n.members?.some(m => m.type === "channel" && m.uid === gone.uid)
+            ? { ...n, members: n.members.filter(m => !(m.type === "channel" && m.uid === gone.uid)) } : n);
+        return { sources: rest, fx, srcGain, srcMute };
       });
     },
     removeSink: id => {
       const st = get();
       for (const k of Object.keys(st.xp)) { const [s, t] = k.split(":").map(Number); if (t === id) get().disconnect(s, t); }
       for (const f of st.fx[`sink:${id}`] ?? []) removeFx(f.id).catch(() => {});
-      fire({ type: "setSinkGain", sink: id, db: 0 }); fire({ type: "setSinkMute", sink: id, mute: false });
+      if (inTauri) { fire({ type: "setSinkGain", sink: id, db: 0 }); fire({ type: "setSinkMute", sink: id, mute: false }); removeMix(id).catch(() => {}); }
       set(s => {
         const fx = { ...s.fx }; delete fx[`sink:${id}`];
         const sinkGain = { ...s.sinkGain }, sinkMute = { ...s.sinkMute }; delete sinkGain[id]; delete sinkMute[id];
@@ -109,22 +124,13 @@ export const useStore = create<State>((set, get) => {
 
     connect: (s, k, db = 0) => {
       set(st => ({ xp: { ...st.xp, [key(s, k)]: db }, xpMute: { ...st.xpMute, [key(s, k)]: false } }));
-      sendCommand({ type: "setCrosspoint", src: s, sink: k, db }).catch((e: unknown) => {
-        // An app that isn't running yet isn't an error: keep the cable and wait for it.
-        if (get().sources.find(n => n.id === s)?.kind === "app") set(st => ({ pending: { ...st.pending, [key(s, k)]: true } }));
-        else { dropCable(s, k); set({ error: String(e) }); }
-      });
+      fire({ type: "setCrosspoint", src: s, sink: k, db }, () => dropCable(s, k));
     },
-    revive: () => {
-      const st = get();
-      for (const kk of Object.keys(st.xp)) {
-        const [s, k] = kk.split(":").map(Number);
-        if (st.sources.find(n => n.id === s)?.kind !== "app") continue;
-        sendCommand({ type: "setCrosspoint", src: s, sink: k, db: effective(s, k) })
-          .then(() => { if (get().pending[kk]) set(p => { const pending = { ...p.pending }; delete pending[kk]; return { pending }; }); })
-          .catch(() => { if (!get().pending[kk]) set(p => ({ pending: { ...p.pending, [kk]: true } })); });
-      }
-    },
+    setWaiting: ids => set(st => {
+      const next = Object.fromEntries(ids.map(i => [i, true]));
+      const same = Object.keys(next).length === Object.keys(st.waiting).length && ids.every(i => st.waiting[i]);
+      return same ? {} : { waiting: next };
+    }),
     disconnect: (s, k) => {
       dropCable(s, k);
       fire({ type: "setCrosspoint", src: s, sink: k, db: null });

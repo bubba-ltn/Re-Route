@@ -15,7 +15,6 @@ export async function sendCommand(c: Command): Promise<void> {
   await invoke("engine_command", { command: c });
 }
 
-export interface NodeInfo { id: number; name: string; kind: string; deviceId: string }
 export interface DeviceDto { id: string; name: string }
 export interface Catalog { captures: DeviceDto[]; renders: DeviceDto[] }
 
@@ -31,9 +30,18 @@ export async function onMeters(cb: (src: number[], sink: number[]) => void): Pro
 
 export interface AppInfo { exe: string; pid: number; active: boolean }
 export const listApps = () => invoke<AppInfo[]>("list_apps");
-/** kind: "mic" (key = capture device id) | "system" (key = output device id) | "app" (key = exe). */
-export const addChannel = (kind: "mic" | "system" | "app", key: string, pid: number, name: string) => invoke<NodeInfo>("add_channel", { kind, key, pid, name });
-export const addMix = (deviceId: string, name: string) => invoke<NodeInfo>("add_mix", { deviceId, name });
+/** Engine ids are reused after removal; the UI keeps its own stable uid per node. */
+export const createChannel = () => invoke<number>("create_channel");
+/** A capture input (app, microphone, or an output's system audio). Same kind+key always returns the same id. */
+export const createInput = (kind: "mic" | "system" | "app", key: string, pid = 0) => invoke<number>("create_input", { kind, key, pid });
+/** What a channel is made of: capture inputs and other channels (engine ids). */
+export const setChannelMembers = (id: number, inputs: number[], channels: number[]) => invoke<void>("set_channel_members", { id, inputs, channels });
+/** Reattach apps that restarted; returns the input ids still waiting (e.g. app not running). */
+export const refreshStreams = () => invoke<number[]>("refresh_streams");
+export const removeChannel = (id: number) => invoke<void>("remove_channel", { id });
+export const createMix = (deviceId: string | null) => invoke<number>("create_mix", { deviceId });
+export const setMixDevice = (id: number, deviceId: string | null) => invoke<void>("set_mix_device", { id, deviceId });
+export const removeMix = (id: number) => invoke<void>("remove_mix", { id });
 
 export interface PluginInfo { name: string; vendor: string; category: string; path: string; cid: string }
 export interface FxInfo { id: number; name: string }
