@@ -6634,7 +6634,7 @@ var Volume = class extends Base {
   manifestId = "com.reroute.streamdeck.volume";
   async render(a, s) {
     const item = rr.find(s), name = item?.name ?? (rr.connected ? "Choose\u2026" : "Re-Route off");
-    if (a.isDial()) return a.setFeedback({ title: name, value: "", indicator: { value: 0, enabled: false } });
+    if (a.isDial()) return a.setFeedback({ title: name });
     return a.setImage(nameImage(name));
   }
   async onKeyDown(ev) {

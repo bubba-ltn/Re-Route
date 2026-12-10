@@ -44,7 +44,7 @@ const key = svgOf("KEY1");
 results["register sent"] = got.some(g => g.event === "registerPlugin");
 const onlyName = svg => !!svg && (svg.match(/<text/g) || []).length === name.split(" ").length && !svg.includes("%") && !svg.includes("<rect x=\"124\"");
 results["key image shows just the name"] = !!key && key.includes(name.split(" ")[0]) && onlyName(key);
-results["dial shows just the name"] = got.some(g => g.event === "setFeedback" && g.context === "DIAL1" && g.payload.title === name && g.payload.value === "");
+results["dial shows just the name"] = got.some(g => g.event === "setFeedback" && g.context === "DIAL1" && g.payload.title === name && Object.keys(g.payload).length === 1);
 results["volume-up key shows just the name"] = onlyName(svgOf("UP1"));
 
 send({ event: "keyDown", action: "com.reroute.streamdeck.volume", context: "KEY1", ...base, payload: { ...base.payload, controller: "Keypad" } });

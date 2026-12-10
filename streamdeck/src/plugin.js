@@ -29,7 +29,7 @@ class Volume extends Base {
   manifestId = "com.reroute.streamdeck.volume";
   async render(a, s) {
     const item = rr.find(s), name = item?.name ?? (rr.connected ? "Choose…" : "Re-Route off");
-    if (a.isDial()) return a.setFeedback({ title: name, value: "", indicator: { value: 0, enabled: false } });
+    if (a.isDial()) return a.setFeedback({ title: name }); // the layout (layouts/name.json) shows only the name, large and centred
     return a.setImage(nameImage(name));
   }
   async onKeyDown(ev) { await this.toggle(ev); }

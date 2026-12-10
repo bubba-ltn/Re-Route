@@ -1,0 +1,13 @@
+{
+  "id": "com.reroute.streamdeck.name",
+  "items": [
+    {
+      "key": "title",
+      "type": "text",
+      "rect": [4, 6, 192, 88],
+      "font": { "size": 26, "weight": 700 },
+      "alignment": "center",
+      "color": "#e5e7eb"
+    }
+  ]
+}
