@@ -6,6 +6,7 @@ import { Strips } from "./components/Strips";
 import { startMockMeters, useStore } from "./store";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { DriverBanner } from "./components/DriverBanner";
+import { SceneBar } from "./components/SceneBar";
 import { SettingsDialog } from "./components/Settings";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { restoreLayout, startAutosave } from "./persist";
@@ -51,6 +52,7 @@ function App() {
           <button className={view === "matrix" ? "active" : ""} onClick={() => setView("matrix")}>Matrix</button>
           <button className={view === "cables" ? "active" : ""} onClick={() => setView("cables")}>Cables</button>
         </nav>
+        <SceneBar />
         <UpdateBanner />
         <DriverBanner />
         <button className="gear" title="Settings" onClick={() => setSettings(true)}>⚙</button>

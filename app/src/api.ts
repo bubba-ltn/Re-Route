@@ -2,6 +2,7 @@ import { inTauri } from "./engine";
 import { dbToPct, pctToDb } from "./levels";
 import { setMonitor } from "./actions";
 import { Node, useStore } from "./store";
+import { recallScene, saveScene, useScenes } from "./scenes";
 
 // The local control API (WebSocket, see docs/api.md): this file answers requests and publishes the state.
 
@@ -20,6 +21,7 @@ export function snapshot() {
       return ch && out ? [{ channel: ch.uid, output: out.uid, volume: pct(db), mute: !!st.xpMute[k] }] : [];
     }),
     monitor: { output: st.monitor.target, device: st.monitor.device?.name ?? null },
+    scenes: useScenes.getState().scenes.map(s => ({ id: s.id, name: s.name, active: useScenes.getState().active === s.id })),
   };
 }
 
@@ -60,6 +62,12 @@ export async function handleApi(method: string, p: any): Promise<unknown> {
     await setMonitor(n.uid);
     return snapshot();
   }
+  if (method === "recallScene") {
+    const which = String(p?.scene ?? p?.name ?? p?.id ?? "");
+    if (!recallScene(which)) throw new Error(`no scene "${which}"`);
+    return snapshot();
+  }
+  if (method === "saveScene") { saveScene(String(p?.name ?? "")); return snapshot(); }
   throw new Error(`unknown method ${method}`);
 }
 
@@ -80,6 +88,7 @@ export async function startApi() {
     const snap = snapshot(), json = JSON.stringify(snap);
     if (json !== last) { last = json; invoke("api_publish", { snapshot: snap }).catch(() => {}); }
   };
+  useScenes.subscribe(() => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; publish(); }); } });
   useStore.subscribe(() => { if (queued) return; queued = true; queueMicrotask(() => { queued = false; publish(); }); });
   publish();
 }

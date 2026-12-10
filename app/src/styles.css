@@ -159,3 +159,15 @@ main { background: #1a1b1f; }
 .gear { margin-left: 8px; background: none; border: 0; color: #9ca3af; font-size: 18px; cursor: pointer; } .gear:hover { color: #fff; }
 
 .colhead { grid-template-columns: 40px minmax(0, 1fr) auto auto auto; }
+.setrow.upd { cursor: default; justify-content: space-between; align-items: center; }
+
+.scenebar { position: relative; }
+.scenebtn { background: #26272d; border: 1px solid #3b4254; color: #d1d5db; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
+.scenebtn.on { border-color: #c084fc; color: #fff; }
+.scenepop { position: absolute; top: 100%; left: 0; z-index: 50; margin-top: 4px; width: 280px; background: #1f2026; border: 1px solid #3b4254; border-radius: 8px; padding: 8px; box-shadow: 0 8px 24px #0008; }
+.sceneitem { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.sceneitem.active .scenename { color: #c084fc; }
+.scenename { flex: 1; text-align: left; background: none; border: 0; color: #e5e7eb; padding: 6px 8px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.scenename:hover { background: #2a2c33; }
+.sceneitem input, .scenenew input { flex: 1; min-width: 0; background: #14151a; border: 1px solid #3b4254; color: #e5e7eb; border-radius: 4px; padding: 5px 8px; font-size: 13px; }
+.scenenew { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #2f3340; }
