@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px "Segoe UI", sans-serif; background: #2d2d2d; color: #d8d8d8; margin: 0; padding: 12px; }
+  label { display: block; margin: 10px 0 4px; color: #9a9a9a; }
+  select, input { width: 100%; box-sizing: border-box; background: #1e1e1e; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 6px; font: inherit; }
+  #note { margin-top: 14px; color: #c8a24a; display: none; }
+</style>
+</head>
+<body>
+  <div id="kindRow"><label for="kind">Control</label>
+    <select id="kind"><option value="output">An output</option><option value="channel">A channel</option></select></div>
+  <label for="ref" id="refLabel">Output</label>
+  <select id="ref"></select>
+  <div id="stepRow"><label for="step">Step (percentage points per press or dial click)</label>
+    <input id="step" type="number" min="1" max="50" value="5"></div>
+  <div id="note">Re-Route isn't running, or hasn't loaded yet. Start it and this list fills in.</div>
+<script>
+  let ws, uuid, action, settings = {}, lists = { outputs: [], channels: [] };
+  const $ = id => document.getElementById(id);
+  const isMonitor = () => action === "com.reroute.streamdeck.monitor";
+  const isVolume = () => /\.volume(-up|-down)?$/.test(action);
+
+  function save() {
+    settings = { kind: isMonitor() ? "output" : $("kind").value, ref: $("ref").value, step: Number($("step").value) || 5 };
+    ws.send(JSON.stringify({ event: "setSettings", context: uuid, payload: settings }));
+  }
+  function fill() {
+    const kind = isMonitor() ? "output" : (settings.kind || "output");
+    $("kind").value = kind;
+    const items = kind === "channel" ? lists.channels : lists.outputs;
+    $("refLabel").textContent = kind === "channel" ? "Channel" : "Output";
+    const sel = $("ref");
+    sel.innerHTML = "";
+    const ref = settings.ref;
+    if (ref && !items.some(i => i.uid === ref || i.name === ref)) sel.add(new Option(ref + " (not found)", ref));
+    for (const i of items) sel.add(new Option(i.name, i.uid));
+    if (ref) sel.value = items.find(i => i.name === ref)?.uid ?? ref;
+    else if (items.length) { sel.value = items[0].uid; save(); }
+    $("step").value = settings.step || 5;
+    $("kindRow").style.display = isMonitor() ? "none" : "";
+    $("stepRow").style.display = isVolume() && action !== "com.reroute.streamdeck.volume" ? "" : (action === "com.reroute.streamdeck.volume" ? "" : "none");
+    $("note").style.display = lists.online === false ? "block" : "none";
+  }
+  window.connectElgatoStreamDeckSocket = (port, inUuid, registerEvent, info, actionInfo) => {
+    uuid = inUuid;
+    const ai = JSON.parse(actionInfo);
+    action = ai.action;
+    settings = ai.payload.settings || {};
+    ws = new WebSocket("ws://127.0.0.1:" + port);
+    ws.onopen = () => ws.send(JSON.stringify({ event: registerEvent, uuid }));
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.event === "sendToPropertyInspector") { lists = m.payload; fill(); }
+      if (m.event === "didReceiveSettings") { settings = m.payload.settings || {}; fill(); }
+    };
+    fill();
+  };
+  for (const id of ["kind", "ref", "step"]) document.addEventListener("change", e => { if (e.target.id === id) { if (id === "kind") { settings.kind = $("kind").value; settings.ref = ""; fill(); } save(); } });
+</script>
+</body>
+</html>

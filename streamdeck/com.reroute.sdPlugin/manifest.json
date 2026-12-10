@@ -1,0 +1,52 @@
+{
+  "SDKVersion": 2,
+  "Name": "Re-Route",
+  "Version": "0.1.0.0",
+  "Author": "Re-Route",
+  "Description": "Control Re-Route outputs and channels: volume, mute and monitor, with live level meters.",
+  "Category": "Re-Route",
+  "CategoryIcon": "imgs/plugin",
+  "Icon": "imgs/plugin",
+  "URL": "https://github.com/bubba-ltn/Re-Route",
+  "UUID": "com.reroute.streamdeck",
+  "CodePath": "bin/plugin.js",
+  "Nodejs": { "Version": "20", "Debug": "disabled" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Software": { "MinimumVersion": "6.5" },
+  "PropertyInspectorPath": "ui/inspector.html",
+  "Actions": [
+    {
+      "Name": "Volume",
+      "UUID": "com.reroute.streamdeck.volume",
+      "Icon": "imgs/volume",
+      "Tooltip": "Shows an output or channel's volume with a live meter. Press to mute; on a dial, turn to change the volume.",
+      "Controllers": ["Keypad", "Encoder"],
+      "Encoder": { "layout": "$B1", "TriggerDescription": { "Rotate": "Volume", "Push": "Mute", "Touch": "Mute" } },
+      "States": [{ "Image": "imgs/volume-key", "ShowTitle": false }]
+    },
+    {
+      "Name": "Volume Up",
+      "UUID": "com.reroute.streamdeck.volume-up",
+      "Icon": "imgs/volume-up",
+      "Tooltip": "Raises an output or channel's volume by the chosen step.",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "imgs/volume-up-key", "ShowTitle": false }]
+    },
+    {
+      "Name": "Volume Down",
+      "UUID": "com.reroute.streamdeck.volume-down",
+      "Icon": "imgs/volume-down",
+      "Tooltip": "Lowers an output or channel's volume by the chosen step.",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "imgs/volume-down-key", "ShowTitle": false }]
+    },
+    {
+      "Name": "Monitor",
+      "UUID": "com.reroute.streamdeck.monitor",
+      "Icon": "imgs/monitor",
+      "Tooltip": "Listen to this output on your monitor device. Only one output is monitored at a time.",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "imgs/monitor-key", "ShowTitle": false }]
+    }
+  ]
+}
