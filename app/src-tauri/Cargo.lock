@@ -2647,6 +2647,7 @@ name = "reroute-app"
 version = "0.3.0"
 dependencies = [
  "reroute-core",
+ "reroute-driver",
  "reroute-engine",
  "reroute-vst",
  "reroute-wasapi",
@@ -2664,6 +2665,13 @@ version = "0.1.0"
 dependencies = [
  "rtrb",
  "serde",
+]
+
+[[package]]
+name = "reroute-driver"
+version = "0.1.0"
+dependencies = [
+ "windows 0.58.0",
 ]
 
 [[package]]

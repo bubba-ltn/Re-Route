@@ -292,6 +292,91 @@ fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
     Ok(())
 }
 
+// ---- virtual audio driver install/uninstall ------------------------------------------------------
+// The app re-launches itself elevated as `reroute-app.exe --driver <install DIR | uninstall | status>`.
+// That mode never opens a window; it reports through its exit code and a log in %TEMP%.
+// Exit codes: status 0 running / 10 not installed / 11 problem; install 0 ok / 3 ok, reboot needed / 1 failed;
+// uninstall 0 / 1; 2 = bad arguments.
+
+fn driver_log(line: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("reroute-driver-setup.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) { let _ = writeln!(f, "{line}"); }
+}
+
+fn driver_cli(args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--driver")?;
+    Some(match args.get(i + 1).map(String::as_str) {
+        Some("status") => match reroute_driver::status() {
+            reroute_driver::DriverStatus::Running => 0,
+            reroute_driver::DriverStatus::NotInstalled => 10,
+            reroute_driver::DriverStatus::Problem(_) => 11,
+        },
+        Some("install") => match args.get(i + 2) {
+            Some(dir) => match reroute_driver::install(std::path::Path::new(dir)) {
+                Ok(reboot) => { driver_log(&format!("install ok from {dir} (reboot: {reboot})")); if reboot { 3 } else { 0 } }
+                Err(e) => { driver_log(&format!("install FAILED from {dir}: {e}")); 1 }
+            },
+            None => 2,
+        },
+        Some("uninstall") => match reroute_driver::uninstall() {
+            Ok(()) => { driver_log("uninstall ok"); 0 }
+            Err(e) => { driver_log(&format!("uninstall FAILED: {e}")); 1 }
+        },
+        _ => 2,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DriverInfo {
+    /// "notInstalled" | "running" | "problem"
+    state: &'static str,
+    problem: Option<u32>,
+    /// A driver package ships with this build (or REROUTE_DRIVER_PACKAGE points at one).
+    package_available: bool,
+}
+
+/// Where the driver package lives: REROUTE_DRIVER_PACKAGE (testing), else the bundled `driver-package` resource folder.
+fn driver_package_dir(app: &AppHandle) -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("REROUTE_DRIVER_PACKAGE") { return p.into(); }
+    app.path().resource_dir().map(|d| d.join("driver-package")).unwrap_or_else(|_| "driver-package".into())
+}
+
+#[tauri::command]
+fn driver_status(app: AppHandle) -> DriverInfo {
+    let package_available = driver_package_dir(&app).join(reroute_driver::INF_NAME).is_file();
+    match reroute_driver::status() {
+        reroute_driver::DriverStatus::Running => DriverInfo { state: "running", problem: None, package_available },
+        reroute_driver::DriverStatus::NotInstalled => DriverInfo { state: "notInstalled", problem: None, package_available },
+        reroute_driver::DriverStatus::Problem(p) => DriverInfo { state: "problem", problem: Some(p), package_available },
+    }
+}
+
+/// Install the bundled driver (shows the Windows administrator prompt). Blocks until done, so it runs on a worker thread.
+#[tauri::command]
+async fn driver_install(app: AppHandle) -> Result<String, String> {
+    let dir = driver_package_dir(&app);
+    if !dir.join(reroute_driver::INF_NAME).is_file() { return Err("this build doesn't include the driver package".into()); }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let args = format!("--driver install \"{}\"", dir.display());
+    let code = tauri::async_runtime::spawn_blocking(move || reroute_driver::run_elevated_and_wait(&exe, &args))
+        .await.map_err(|e| e.to_string())??;
+    match code {
+        0 => Ok("installed".into()),
+        3 => Ok("installed; restart Windows to finish".into()),
+        _ => Err("Windows rejected the driver. It may not be signed for this PC; details are in %TEMP%\\reroute-driver-setup.log".into()),
+    }
+}
+
+#[tauri::command]
+async fn driver_uninstall() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let code = tauri::async_runtime::spawn_blocking(move || reroute_driver::run_elevated_and_wait(&exe, "--driver uninstall"))
+        .await.map_err(|e| e.to_string())??;
+    if code == 0 { Ok(()) } else { Err("couldn't remove the driver; details are in %TEMP%\\reroute-driver-setup.log".into()) }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -301,6 +386,9 @@ fn show_main(app: &AppHandle) {
 }
 
 fn main() {
+    // Elevated helper mode: no window, just do the driver work and exit.
+    if let Some(code) = driver_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -336,7 +424,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

@@ -24,6 +24,7 @@ jobs:
           workspaces: app/src-tauri
       - run: npm ci
         working-directory: app
+      # Signed driver package (see docs/signing.md): put the files in app/src-tauri/driver-package to bundle the driver.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

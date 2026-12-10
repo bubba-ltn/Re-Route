@@ -15,3 +15,6 @@ driver/_build/
 *.cer
 *.pfx
 driver/_vm/
+app/src-tauri/driver-package/*
+!app/src-tauri/driver-package/README.txt
+app/src-tauri/target-static/

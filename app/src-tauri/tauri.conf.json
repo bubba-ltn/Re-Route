@@ -36,8 +36,12 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
       }
+    },
+    "resources": {
+      "driver-package/": "driver-package/"
     }
   },
   "plugins": {

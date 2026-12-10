@@ -5,6 +5,7 @@ import { Matrix } from "./components/Matrix";
 import { Strips } from "./components/Strips";
 import { startMockMeters, useStore } from "./store";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { DriverBanner } from "./components/DriverBanner";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { restoreLayout, startAutosave } from "./persist";
 import "./styles.css";
@@ -49,6 +50,7 @@ function App() {
           <button className={view === "cables" ? "active" : ""} onClick={() => setView("cables")}>Cables</button>
         </nav>
         <UpdateBanner />
+        <DriverBanner />
         {health && (() => {
           const bad = health.underruns + health.drops + health.lateTicks - baseline;
           return (

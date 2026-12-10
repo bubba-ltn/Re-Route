@@ -60,3 +60,8 @@ export async function onHealth(cb: (h: Health) => void): Promise<() => void> {
 
 export const loadLayout = () => invoke<string | null>("load_layout");
 export const saveLayout = (json: string) => invoke<void>("save_layout", { json });
+
+export interface DriverInfo { state: "notInstalled" | "running" | "problem"; problem?: number; packageAvailable: boolean }
+export const driverStatus = () => invoke<DriverInfo>("driver_status");
+export const driverInstall = () => invoke<string>("driver_install");
+export const driverUninstall = () => invoke<void>("driver_uninstall");

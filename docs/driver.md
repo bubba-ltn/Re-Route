@@ -52,7 +52,10 @@ Visual Studio 2022 Build Tools + WDK/SDK 10.0.26100.6584 NuGet packages:
       baseline 5/8 cables clean (Music: 7 dropouts, 22 jumps) -> after bigger cushion + quick re-prime + hold-last-frame
       7/8 and 6/8 -> after 1 ms fades at every start/stop and a 30 ms cushion: 7/8 then 8/8, no dropouts. The VM's timer
       stalls up to ~20 ms, so real hardware should be at least as good. Cost: the cable adds ~30 ms of latency.
-- [ ] Installer integration (pnputil/devgen), production signing (EV cert + Microsoft attestation).
+- [x] Installer integration: `reroute-driver` crate (SetupAPI install/uninstall/status), `reroute-app.exe --driver ...` elevated mode,
+      in-app install banner, NSIS hooks that offer to install/remove the devices. Verified in the VM: real NSIS installer -> prompt ->
+      UAC -> 16 endpoints, audio CLEAN on Game and Stream Mic. Details in `docs/signing.md`.
+- [ ] Production signing (needs a purchased EV cert + Partner Center account; scripts and steps are ready in `docs/signing.md`).
 - Known gaps: `infverif` could not run here (tool error 1000); 16-bit only; no hardware loopback pin
   (Windows' software loopback is used); two readers on one cable would split its audio (shared mode has one).
 
