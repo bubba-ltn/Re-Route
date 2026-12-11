@@ -63,7 +63,7 @@ function Settings({ k, slot }: { k: string; slot: FxSlot }) {
 }
 
 /** Insert chain for one source or output: built-in effects and VST3 plugins (bypass / settings / remove) and an add menu. */
-export function FxPanel({ side, index }: { side: "source" | "sink"; index: number }) {
+export function FxPanel({ side, index, stepped = false }: { side: "source" | "sink"; index: number; stepped?: boolean }) {
   const k = `${side}:${index}`;
   const slots = useStore(s => s.fx[k]) ?? [];
   const [menu, setMenu] = useState<PluginInfo[] | null>(null);
@@ -84,6 +84,26 @@ export function FxPanel({ side, index }: { side: "source" | "sink"; index: numbe
   };
   const addBuiltinSlot = (kind: string) => { setMenu(null); addBuiltin(side, index, kind).then(i => setOpen(i.id)).catch(fail); };
 
+  const menuItems = menu && (
+    <>
+      <button onClick={() => { setMenu(null); addVoiceChain(side, index).catch(fail); }}>🎙 Voice chain<small> noise suppression, gate, EQ, compressor, limiter</small></button>
+      {BUILTIN_FX.map(b => <button key={b.kind} onClick={() => addBuiltinSlot(b.kind)}>{b.name}<small> built-in</small></button>)}
+      {menu.length === 0 && <div className="empty">No VST3 effects found in Common Files\VST3.</div>}
+      {menu.map(p => <button key={p.path + p.cid} onClick={() => add(p)}>{p.name}<small> {p.vendor}</small></button>)}
+      <button onClick={() => listPlugins(true).then(setMenu).catch(fail)}>↻ Rescan</button>
+    </>
+  );
+  // In a window, "add an effect" is the next step of that window rather than a menu floating over it.
+  if (stepped && menu) {
+    return (
+      <div className="fx fxstep">
+        <button className="fxback" onClick={() => setMenu(null)}>← Back</button>
+        <h4 className="fxsteph">Add an effect</h4>
+        <div className="fxlist">{menuItems}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="fx">
       {slots.map(f => (
@@ -101,15 +121,7 @@ export function FxPanel({ side, index }: { side: "source" | "sink"; index: numbe
       ))}
       {side === "source" && <DuckSection id={index} />}
       <button className="addfx" onClick={toggleMenu}>+ FX</button>
-      {menu && (
-        <div className="menu fxmenu">
-          <button onClick={() => { setMenu(null); addVoiceChain(side, index).catch(fail); }}>🎙 Voice chain<small> noise suppression, gate, EQ, compressor, limiter</small></button>
-          {BUILTIN_FX.map(b => <button key={b.kind} onClick={() => addBuiltinSlot(b.kind)}>{b.name}<small> built-in</small></button>)}
-          {menu.length === 0 && <div className="empty">No VST3 effects found in Common Files\VST3.</div>}
-          {menu.map(p => <button key={p.path + p.cid} onClick={() => add(p)}>{p.name}<small> {p.vendor}</small></button>)}
-          <button onClick={() => listPlugins(true).then(setMenu).catch(fail)}>↻ Rescan</button>
-        </div>
-      )}
+      {menu && !stepped && <div className="menu fxmenu">{menuItems}</div>}
     </div>
   );
 }

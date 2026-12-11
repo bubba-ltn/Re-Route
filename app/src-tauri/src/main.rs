@@ -706,6 +706,14 @@ fn main() {
     if let Some(code) = driver_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
 
     tauri::Builder::default()
+        // Only one Re-Route at a time: starting another just brings the running one to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())

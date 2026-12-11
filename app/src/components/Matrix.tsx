@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { inTauri } from "../engine";
 import { key, Node, useStore } from "../store";
-import { CreateChannel, CreateMix, MembersDialog, OutputDialog } from "./AddDialogs";
+import { CreateChannel, CreateMix, MembersDialog, Modal, OutputDialog } from "./AddDialogs";
 import { FxPanel } from "./FxPanel";
 import { dbToPct, pctToDb } from "../levels";
 import { RecButton } from "./RecBar";
@@ -69,9 +69,8 @@ export function Matrix() {
             </div>
             <button className={s.sinkMute[k.id] ? "spk off" : "spk"} title={s.sinkMute[k.id] ? "Unmute output" : "Mute output"} onClick={() => s.setSinkMute(k.id, !s.sinkMute[k.id])}>M</button>
             <RecButton side="sink" node={k} />
-            <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `sink:${k.id}` ? null : `sink:${k.id}`)}>〰</button>
+            <button className="icon" title="Effects" onClick={() => setFxOpen(`sink:${k.id}`)}>〰</button>
             <button className="icon x" title="Remove output" onClick={() => s.removeSink(k.id)}>×</button>
-            {fxOpen === `sink:${k.id}` && <div className="pop"><FxPanel side="sink" index={k.id} /></div>}
           </div>
         ))}
         <button className="addcol" title="Create virtual output" onClick={() => setDialog({ t: "mix" })}>+</button>
@@ -83,6 +82,11 @@ export function Matrix() {
       </div>
       <h2 className="wl-sec">Soundboard</h2>
       <Soundboard />
+      {fxOpen && (() => {
+        const [side, id] = fxOpen.split(":");
+        const node = (side === "sink" ? s.sinks : s.sources).find(n => n.id === +id);
+        return node ? <Modal title={`Effects · ${node.name}`} onClose={() => setFxOpen(null)}><FxPanel side={side as "source" | "sink"} index={node.id} stepped /></Modal> : null;
+      })()}
       {dialog?.t === "channel" && <CreateChannel onClose={() => setDialog(null)} onCreated={id => setDialog({ t: "members", id })} />}
       {dialog?.t === "members" && <MembersDialog id={dialog.id} onClose={() => setDialog(null)} />}
       {dialog?.t === "mix" && <CreateMix onClose={() => setDialog(null)} />}
@@ -107,9 +111,8 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
         <button className={muted ? "spk off" : "spk"} title={muted ? "Unmute" : "Mute"} onClick={() => s.setSrcMute(src.id, !muted)}>M</button>
         <PctSlider db={s.srcGain[src.id] ?? 0} onDb={d => s.setSrcGain(src.id, d)} level={muted ? 0 : s.srcMeter[src.id] ?? 0} tone="src" />
         <RecButton side="source" node={src} />
-        <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `source:${src.id}` ? null : `source:${src.id}`)}>〰</button>
+        <button className="icon" title="Effects" onClick={() => setFxOpen(`source:${src.id}`)}>〰</button>
         <button className="icon x" title="Remove channel" onClick={() => s.removeSource(src.id)}>×</button>
-        {fxOpen === `source:${src.id}` && <div className="pop"><FxPanel side="source" index={src.id} /></div>}
       </div>
       {s.sinks.map(k => {
         const kk = key(src.id, k.id);

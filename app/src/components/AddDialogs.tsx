@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { appOutputGet, appOutputSet, AppInfo, Catalog, listApps, listCatalog } from "../engine";
 import { findVbCables } from "../cables";
 import { dbToPct, pctToDb } from "../levels";
@@ -7,15 +7,33 @@ import { nameVbCable, addDefaultChannels, changeMixDevices, eligibleChannels, ne
 import { Member, useStore } from "../store";
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  // Fades in and out over 250ms: it mounts hidden, shows on the next frames, and waits for the fade-out before it really closes.
+  const [shown, setShown] = useState(false);
+  const closing = useRef(false);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    let r2 = 0;
+    const r1 = requestAnimationFrame(() => { r2 = requestAnimationFrame(() => setShown(true)); });
+    return () => { cancelAnimationFrame(r1); cancelAnimationFrame(r2); };
+  }, []);
+  const close = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    setShown(false);
+    setTimeout(onClose, 250);
+  }, [onClose]);
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
+  }, [close]);
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={e => e.stopPropagation()}>
-        <div className="mh"><h3>{title}</h3><button className="icon" onClick={onClose}>×</button></div>
+    <div className={`overlay${shown ? " in" : ""}`} onMouseDown={close}>
+      <div className="modal" role="dialog" aria-label={title} onMouseDown={e => e.stopPropagation()}>
+        <div className="mh"><h3>{title}</h3>
+          <button className="closex" aria-label="Close" title="Close" onClick={close}>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" /></svg>
+          </button>
+        </div>
         <div className="mb">{children}</div>
       </div>
     </div>
