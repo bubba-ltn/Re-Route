@@ -73,7 +73,7 @@ export function Matrix() {
             <button className="icon x" title="Remove output" onClick={() => s.removeSink(k.id)}>×</button>
           </div>
         ))}
-        <button className="addcol" title="Create virtual output" onClick={() => setDialog({ t: "mix" })}>+</button>
+        <button className="addcol" title="Create virtual output" aria-label="Create virtual output" onClick={() => setDialog({ t: "mix" })} />
 
         {s.sources.map(src => (
           <Row key={src.id} src={src} fxOpen={fxOpen} setFxOpen={setFxOpen} openMembers={() => setDialog({ t: "members", id: src.id })} />
