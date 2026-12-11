@@ -35,13 +35,20 @@ export interface RecResult { path: string; seconds: number; dropped: number }
 export const startRecording = (side: "source" | "sink", index: number, name: string) => invoke<string>("start_recording", { side, index, name });
 export const stopRecording = (side: "source" | "sink", index: number) => invoke<RecResult>("stop_recording", { side, index });
 export const revealFile = (path: string) => invoke<void>("reveal_file", { path });
+/** Soundboard: decode a file (resolves to its length in seconds), play it (resolves to a voice id), stop. */
+export const loadSound = (path: string) => invoke<number>("load_sound", { path });
+export const playSound = (path: string, gain: number, looped: boolean) => invoke<number>("play_sound", { path, gain, looped });
+export const stopSound = (id: number) => invoke<void>("stop_sound", { id });
+export const stopAllSounds = () => invoke<void>("stop_all_sounds");
+export const playingSounds = () => invoke<number[]>("playing_sounds");
+export const forgetSound = (path: string) => invoke<void>("forget_sound", { path });
 /** Where an app's own sound plays (device id, or null = Windows default). */
 export const appOutputGet = (exe: string) => invoke<string | null>("app_output_get", { exe });
 export const appOutputSet = (exe: string, endpoint: string | null) => invoke<void>("app_output_set", { exe, endpoint });
 /** Engine ids are reused after removal; the UI keeps its own stable uid per node. */
 export const createChannel = () => invoke<number>("create_channel");
 /** A capture input (app, microphone, or an output's system audio). Same kind+key always returns the same id. */
-export const createInput = (kind: "mic" | "system" | "app", key: string, pid = 0) => invoke<number>("create_input", { kind, key, pid });
+export const createInput = (kind: "mic" | "system" | "app" | "board", key: string, pid = 0) => invoke<number>("create_input", { kind, key, pid });
 /** What a channel is made of: capture inputs and other channels (engine ids). */
 export const setChannelMembers = (id: number, inputs: number[], channels: number[]) => invoke<void>("set_channel_members", { id, inputs, channels });
 /** Reattach apps that restarted; returns the input ids still waiting (e.g. app not running). */

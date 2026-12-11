@@ -7,7 +7,7 @@ const DEFAULT_SEND_DB = pctToDb(80);
 
 /** A channel is a virtual strip that mixes its members: capture inputs (apps, mics, system audio) and other channels. */
 export type Member =
-  | { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string; pid?: number; inputId?: number; missing?: boolean }
+  | { type: "input"; kind: "app" | "mic" | "system" | "board"; key: string; name: string; pid?: number; inputId?: number; missing?: boolean }
   | { type: "channel"; uid: string };
 export interface Device { id: string; name: string }
 

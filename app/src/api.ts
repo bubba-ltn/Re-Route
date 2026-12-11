@@ -3,6 +3,7 @@ import { dbToPct, pctToDb } from "./levels";
 import { setMonitor } from "./actions";
 import { Node, useStore } from "./store";
 import { recallScene, saveScene, useScenes } from "./scenes";
+import { triggerPad, useBoard } from "./board";
 
 // The local control API (WebSocket, see docs/api.md): this file answers requests and publishes the state.
 
@@ -21,6 +22,7 @@ export function snapshot() {
       return ch && out ? [{ channel: ch.uid, output: out.uid, volume: pct(db), mute: !!st.xpMute[k] }] : [];
     }),
     monitor: { output: st.monitor.target, device: st.monitor.device?.name ?? null },
+    sounds: useBoard.getState().pads.map(s => ({ id: s.id, name: s.name })),
     scenes: useScenes.getState().scenes.map(s => ({ id: s.id, name: s.name, active: useScenes.getState().active === s.id })),
   };
 }
@@ -65,6 +67,13 @@ export async function handleApi(method: string, p: any): Promise<unknown> {
   if (method === "recallScene") {
     const which = String(p?.scene ?? p?.name ?? p?.id ?? "");
     if (!recallScene(which)) throw new Error(`no scene "${which}"`);
+    return snapshot();
+  }
+  if (method === "playSound") {
+    const which = String(p?.sound ?? p?.name ?? "").toLowerCase();
+    const pad = useBoard.getState().pads.find(x => x.id === which || x.name.toLowerCase() === which);
+    if (!pad) throw new Error(`no sound "${which}"`);
+    triggerPad(pad.id);
     return snapshot();
   }
   if (method === "saveScene") { saveScene(String(p?.name ?? "")); return snapshot(); }

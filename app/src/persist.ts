@@ -9,9 +9,10 @@ import { Scene, useScenes } from "./scenes";
 import { Hotkey, startHotkeys, useHotkeys } from "./hotkeys";
 import { AppPolicy, startAppWatch, useAppWatch } from "./appwatch";
 import { DuckSetting, pushAllDuck, useDuck } from "./ducking";
+import { Pad, useBoard } from "./board";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
-interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
+interface SavedMember { type: "input"; kind: "app" | "mic" | "system" | "board"; key: string; name: string }
 interface SavedChannelRef { type: "channel"; uid: string }
 /** A built-in effect in a chain, with its settings (VST3 plugins aren't saved). */
 interface SavedFx { kind: string; bypass: boolean; settings: Record<string, number> }
@@ -36,6 +37,8 @@ interface Layout {
   hotkeys?: Hotkey[];
   /** What to do with new apps that start playing, and the ones you chose to ignore. */
   apps?: { policy: AppPolicy; ignored: string[] };
+  /** Soundboard buttons (the files stay where they are). */
+  pads?: Pad[];
 }
 
 const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -65,6 +68,7 @@ function snapshot(defaultsAdded: boolean): Layout {
   L.midi = { port: useMidi.getState().port, maps: useMidi.getState().maps };
   L.scenes = useScenes.getState().scenes;
   L.hotkeys = useHotkeys.getState().hotkeys;
+  L.pads = useBoard.getState().pads;
   L.apps = { policy: useAppWatch.getState().policy, ignored: useAppWatch.getState().ignored };
   return L;
 }
@@ -120,7 +124,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       // 1. create every channel first (members may refer to other channels by uid)
       for (const c of L.channels) {
         const members: Member[] = c.members.map(m =>
-          m.type === "channel" ? m : { ...m, missing: !(m.kind === "app" || (m.kind === "mic" && cap.has(m.key)) || (m.kind === "system" && ren.has(m.key))) });
+          m.type === "channel" ? m : { ...m, missing: !(m.kind === "app" || m.kind === "board" || (m.kind === "mic" && cap.has(m.key)) || (m.kind === "system" && ren.has(m.key))) });
         const n = await newChannel(c.name, [], c.uid);
         st.patchNode("source", n.id, { members });
         byUid.set(c.uid, n.id);
@@ -159,6 +163,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       await pushAllDuck();
       if (L.scenes) useScenes.getState().set({ scenes: L.scenes });
       if (L.hotkeys) useHotkeys.getState().set({ hotkeys: L.hotkeys });
+      if (L.pads) useBoard.getState().set({ pads: L.pads });
       if (L.apps) useAppWatch.getState().set({ policy: L.apps.policy, ignored: L.apps.ignored });
       if (L.midi) { useMidi.getState().set({ maps: L.midi.maps }); if (L.midi.port) await openMidi(L.midi.port).catch(() => useMidi.getState().set({ port: L.midi!.port })); }
     }
@@ -220,6 +225,7 @@ export function startAutosave(): () => void {
   const unsubHotkeys = useHotkeys.subscribe((s, prev) => { if (s.hotkeys !== prev.hotkeys) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubApps = useAppWatch.subscribe((s, prev) => { if (s.policy !== prev.policy || s.ignored !== prev.ignored) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubDuck = useDuck.subscribe((s, prev) => { if (s.cfg !== prev.cfg) { clearTimeout(timer); timer = setTimeout(write, 500); } });
+  const unsubBoard = useBoard.subscribe((s, prev) => { if (s.pads !== prev.pads) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubMidi = useMidi.subscribe((s, prev) => { if (s.maps !== prev.maps || s.port !== prev.port) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
@@ -228,5 +234,5 @@ export function startAutosave(): () => void {
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });
-  return () => { unsub(); unsubMidi(); unsubScenes(); unsubHotkeys(); unsubApps(); unsubDuck(); clearTimeout(timer); };
+  return () => { unsub(); unsubMidi(); unsubScenes(); unsubHotkeys(); unsubApps(); unsubDuck(); unsubBoard(); clearTimeout(timer); };
 }

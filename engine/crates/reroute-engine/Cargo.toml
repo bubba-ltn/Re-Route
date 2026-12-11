@@ -7,3 +7,4 @@ edition.workspace = true
 reroute-core = { path = "../reroute-core" }
 reroute-wasapi = { path = "../reroute-wasapi" }
 rtrb = "0.3"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "flac", "ogg", "vorbis", "pcm", "aac", "isomp4", "alac"] }

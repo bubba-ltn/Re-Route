@@ -64,6 +64,8 @@ function SourceList({ taken, onPick }: { taken: (m: InputMember) => boolean; onP
       <h4>Apps <small>currently with audio</small></h4>
       {apps.length === 0 && <div className="mempty">No apps with an audio session. Start playing something.</div>}
       {apps.map(a => item({ type: "input", kind: "app", key: a.exe, name: cap(a.exe), pid: a.pid }, <><span className={a.active ? "dot live" : "dot"} />{cap(a.exe)}</>))}
+      <h4>Soundboard <small>sounds you play on demand</small></h4>
+      {item({ type: "input", kind: "board", key: "main", name: "Soundboard" }, <>🎹 Soundboard</>)}
       <h4>Inputs</h4>
       {cat?.captures.map(d => item({ type: "input", kind: "mic", key: d.id, name: d.name }, <>🎙 {d.name}</>))}
       <h4>System audio <small>everything an output is playing</small></h4>
@@ -113,7 +115,7 @@ export function MembersDialog({ id, onClose }: { id: number; onClose: () => void
       {members.map((m, i) => (
         <div key={i} className="mmember">
           <span>
-            {m.type === "channel" ? "🎚 " : m.kind === "mic" ? "🎙 " : m.kind === "system" ? "🖥 " : "▶ "}{label(m)}
+            {m.type === "channel" ? "🎚 " : m.kind === "mic" ? "🎙 " : m.kind === "system" ? "🖥 " : m.kind === "board" ? "🎹 " : "▶ "}{label(m)}
             {m.type === "input" && m.missing && <em className="bad"> not found</em>}
             {m.type === "input" && m.inputId !== undefined && waiting[m.inputId] && <em className="wait"> waiting for app</em>}
             {m.type === "input" && m.kind === "app" && <AppOwnSound exe={m.key} />}

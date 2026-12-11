@@ -9,6 +9,7 @@ import { DriverBanner } from "./components/DriverBanner";
 import { SceneBar } from "./components/SceneBar";
 import { NewAppBar } from "./components/NewAppBar";
 import { RecBar } from "./components/RecBar";
+import { Soundboard } from "./components/Soundboard";
 import { SettingsDialog } from "./components/Settings";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { reviveMissingDevices } from "./actions";
@@ -26,7 +27,7 @@ function App() {
   }, []);
   const [version, setVersion] = useState("");
   useEffect(() => { if (inTauri) import("@tauri-apps/api/app").then(m => m.getVersion()).then(setVersion); }, []);
-  const [view, setView] = useState<"cables" | "matrix">("matrix");
+  const [view, setView] = useState<"cables" | "matrix" | "board">("matrix");
   const [settings, setSettings] = useState(false);
   const { error, clearError, setMeters } = useStore();
 
@@ -57,6 +58,7 @@ function App() {
         <nav>
           <button className={view === "matrix" ? "active" : ""} onClick={() => setView("matrix")}>Matrix</button>
           <button className={view === "cables" ? "active" : ""} onClick={() => setView("cables")}>Cables</button>
+          <button className={view === "board" ? "active" : ""} onClick={() => setView("board")}>Soundboard</button>
         </nav>
         <SceneBar />
         <UpdateBanner />
@@ -76,7 +78,7 @@ function App() {
       </header>
       <NewAppBar />
       <RecBar />
-      <main>{view === "cables" ? <Canvas /> : <Matrix />}</main>
+      <main>{view === "cables" ? <Canvas /> : view === "board" ? <Soundboard /> : <Matrix />}</main>
       {view === "cables" && <Strips />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
     </div>
@@ -85,4 +87,4 @@ function App() {
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
 
 // Test hook: lets automated checks drive the app (enabled with localStorage "reroute-debug").
-if (localStorage.getItem("reroute-debug")) Promise.all([import("./actions"), import("./hotkeys"), import("./scenes"), import("./appwatch")]).then(([a, h, s, w]) => { (window as any).__reroute = { useStore, ...a, useHotkeys: h.useHotkeys, useScenes: s.useScenes, runAction: h.runAction, useAppWatch: w.useAppWatch, scanApps: w.scanApps, addAppToChannel: w.addAppToChannel }; });
+if (localStorage.getItem("reroute-debug")) Promise.all([import("./actions"), import("./hotkeys"), import("./scenes"), import("./appwatch"), import("./board")]).then(([a, h, s, w, b]) => { (window as any).__reroute = { useStore, ...a, useHotkeys: h.useHotkeys, useScenes: s.useScenes, runAction: h.runAction, useAppWatch: w.useAppWatch, scanApps: w.scanApps, addAppToChannel: w.addAppToChannel, board: b }; });

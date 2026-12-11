@@ -9,7 +9,10 @@
 //! Streams are opened lazily: an input only runs while some channel that contains it (directly or
 //! through nested channels) has a cable to an output, and an output device only while it has cables.
 
+mod board;
 mod record;
+pub use board::decode_file;
+use board::Board;
 mod ring;
 pub use record::{RecSummary, Recording};
 use record::RecTap;
@@ -34,6 +37,8 @@ pub enum SourceSpec {
     /// One app's audio (process loopback). `exe` is the identity; `pid` is a hint that is
     /// re-resolved from `exe` each time the stream opens, so restarting the app keeps working.
     App { exe: String, pid: u32 },
+    /// The soundboard: sounds the app plays on demand (there is one).
+    Board,
 }
 
 /// An output (mix). With no devices it is virtual-only: mixed and metered but it plays nowhere until devices are
@@ -100,6 +105,9 @@ struct Slots {
     /// Recording taps: a channel after its fader, an output after its effects.
     rec_chan: Vec<Option<RecTap>>,
     rec_sink: Vec<Option<RecTap>>,
+    /// The soundboard's voices and the input index they are mixed into.
+    board: Board,
+    board_in: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +144,7 @@ pub struct Engine {
     tick_stats: Arc<TickStats>,
     /// Running recordings, keyed by (is output, index).
     recs: Mutex<HashMap<(bool, usize), Recording>>,
+    next_voice: AtomicU32,
     _ticker: StreamHandle,
 }
 
@@ -187,6 +196,8 @@ impl Engine {
             chans: (0..MAX_CHANNELS).map(|_| ChanRt { gain_t: 1.0, gain_cur: 1.0, ..Default::default() }).collect(),
             order: Vec::new(),
             sink: (0..MAX_SINKS).map(|_| None).collect(),
+            board: Board::new(),
+            board_in: None,
             rec_chan: (0..MAX_CHANNELS).map(|_| None).collect(),
             rec_sink: (0..MAX_SINKS).map(|_| None).collect(),
             chan_fx: (0..MAX_CHANNELS).map(|_| Vec::new()).collect(),
@@ -211,6 +222,7 @@ impl Engine {
             for (i, r) in s.inputs.iter_mut().enumerate() {
                 if let Some(r) = r { r.pull(&mut leaf[i], SRC_TARGET, SRC_BAND); }
             }
+            if let Some(bi) = s.board_in { s.board.render(&mut leaf[bi]); }
             for b in ch_out.iter_mut() { b.fill(0.0); }
 
             // Channels: sum members -> effects -> gain/mute. `order` puts members before their containers.
@@ -219,7 +231,7 @@ impl Engine {
                 let mut buf = std::mem::take(&mut ch_out[c]);
                 for mi in 0..s.chans[c].members_in.len() {
                     let i = s.chans[c].members_in[mi];
-                    if s.inputs[i].is_some() { for (d, x) in buf.iter_mut().zip(&leaf[i]) { *d += *x; } }
+                    if s.inputs[i].is_some() || s.board_in == Some(i) { for (d, x) in buf.iter_mut().zip(&leaf[i]) { *d += *x; } }
                 }
                 for mi in 0..s.chans[c].members_ch.len() {
                     let m = s.chans[c].members_ch[mi];
@@ -259,13 +271,26 @@ impl Engine {
         let mut ins: Vec<Option<SourceSpec>> = inputs.into_iter().map(Some).collect();
         ins.resize(MAX_INPUTS, None);
         Ok(Engine {
-            slots, meters, tick_stats, _ticker: ticker, recs: Mutex::new(HashMap::new()),
+            slots, meters, tick_stats, _ticker: ticker, recs: Mutex::new(HashMap::new()), next_voice: AtomicU32::new(0),
             inner: Mutex::new(Inner {
                 next_fx: 0, inputs: ins, chans: vec![Chan::default(); MAX_CHANNELS], sinks, free_sinks: Vec::new(), handle,
                 xp: HashSet::new(), in_streams: HashMap::new(), in_pid: HashMap::new(), sink_streams: HashMap::new(), sink_failed: HashMap::new(),
             }),
         })
     }
+
+    // ---- soundboard -------------------------------------------------------------------------
+
+    /// Start playing a decoded sound (interleaved stereo, 48 kHz). Returns the voice id. It is heard in whichever channel contains the soundboard input.
+    pub fn play_sample(&self, data: Arc<Vec<f32>>, gain: f32, looped: bool) -> u32 {
+        let id = self.next_voice.fetch_add(1, Ordering::Relaxed) + 1;
+        self.slots.lock().unwrap().board.play(id, data, gain.clamp(0.0, 4.0), looped);
+        id
+    }
+    pub fn stop_voice(&self, id: u32) { self.slots.lock().unwrap().board.stop(id); }
+    pub fn stop_all_voices(&self) { self.slots.lock().unwrap().board.stop_all(); }
+    /// Voice ids still playing.
+    pub fn playing_voices(&self) -> Vec<u32> { self.slots.lock().unwrap().board.playing() }
 
     // ---- recording --------------------------------------------------------------------------
 
@@ -340,6 +365,9 @@ impl Engine {
     /// Register a capture input (it only runs while a connected channel contains it).
     pub fn add_input(&self, spec: SourceSpec) -> Result<u32, String> {
         let mut g = self.inner.lock().unwrap();
+        if matches!(spec, SourceSpec::Board) { // there is only one soundboard input
+            if let Some(i) = g.inputs.iter().position(|s| matches!(s, Some(SourceSpec::Board))) { return Ok(i as u32); }
+        }
         let i = g.inputs.iter().position(|s| s.is_none()).ok_or("input limit reached")?;
         g.inputs[i] = Some(spec);
         Ok(i as u32)
@@ -392,6 +420,7 @@ impl Engine {
 
     fn ensure_input(&self, g: &mut Inner, i: usize) -> Result<(), String> {
         let Some(spec) = g.inputs[i].clone() else { return Ok(()) };
+        if matches!(spec, SourceSpec::Board) { self.slots.lock().unwrap().board_in = Some(i); return Ok(()); } // no stream: the mixer plays the voices itself
         // An app input follows the app: if it quit, stop; if it restarted (new pid), re-attach.
         let app_pid = match &spec {
             SourceSpec::App { exe, .. } => match find_pid_by_exe(exe) {
@@ -410,6 +439,7 @@ impl Engine {
         let target = match &spec {
             SourceSpec::Device { device_id, loopback } => CaptureTarget::Device { id: device_id.clone(), loopback: *loopback },
             SourceSpec::App { pid, .. } => CaptureTarget::Process { pid: app_pid.unwrap_or(*pid) },
+            SourceSpec::Board => unreachable!("handled above"),
         };
         let h = spawn_capture(target, move |d| push_slice(&mut prod, d, &cap_stats))?;
         self.slots.lock().unwrap().inputs[i] = Some(AdaptiveReader::new(cons, stats));

@@ -2,12 +2,14 @@ import { create } from "zustand";
 import { inTauri } from "./engine";
 import { useStore } from "./store";
 import { recallScene } from "./scenes";
+import { triggerPad, useBoard } from "./board";
 
 /** What a hotkey does. Targets are stable uids, so renaming a channel doesn't break its hotkey. */
 export type HotkeyAction =
   | { type: "muteChannel"; uid: string }
   | { type: "muteOutput"; uid: string }
   | { type: "scene"; id: string }
+  | { type: "pad"; id: string }
   | { type: "muteAllOutputs" };
 export interface Hotkey { id: string; accel: string; action: HotkeyAction }
 
@@ -25,6 +27,7 @@ export function runAction(a: HotkeyAction) {
   if (a.type === "muteChannel") { const n = st.sources.find(x => x.uid === a.uid); if (n) st.setSrcMute(n.id, !st.srcMute[n.id]); }
   else if (a.type === "muteOutput") { const n = st.sinks.find(x => x.uid === a.uid); if (n) st.setSinkMute(n.id, !st.sinkMute[n.id]); }
   else if (a.type === "scene") recallScene(a.id);
+  else if (a.type === "pad") triggerPad(a.id);
   else if (a.type === "muteAllOutputs") {
     // If anything is audible, mute everything; if everything is already muted, unmute everything.
     const anyOn = st.sinks.some(n => !st.sinkMute[n.id]);
@@ -37,6 +40,7 @@ export function describeAction(a: HotkeyAction): string {
   if (a.type === "muteChannel") return `Mute channel ${st.sources.find(n => n.uid === a.uid)?.name ?? "?"}`;
   if (a.type === "muteOutput") return `Mute output ${st.sinks.find(n => n.uid === a.uid)?.name ?? "?"}`;
   if (a.type === "scene") return "Recall scene";
+  if (a.type === "pad") return `Play ${useBoard.getState().pads.find(p => p.id === a.id)?.name ?? "sound"}`;
   return "Mute / unmute all outputs";
 }
 

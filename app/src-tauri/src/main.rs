@@ -78,6 +78,8 @@ struct EngineState {
     fx: Mutex<Option<UiThread<HashMap<u32, FxRecord>>>>,
     /// Settings handles of the built-in effects, by effect id.
     builtin: Mutex<HashMap<u32, Arc<FxParams>>>,
+    /// Decoded soundboard sounds by file path (kept so a pad plays instantly).
+    sounds: Mutex<HashMap<String, Arc<Vec<f32>>>>,
     engine: Mutex<Option<Arc<Engine>>>,
 }
 
@@ -326,6 +328,53 @@ fn reveal_file(path: String) -> Result<(), String> {
     std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Decode (or fetch from the cache) a sound file. Sounds are kept in memory, so they're limited to 5 minutes.
+fn load_sound_data(state: &EngineState, path: &str) -> Result<Arc<Vec<f32>>, String> {
+    if let Some(d) = state.sounds.lock().unwrap().get(path) { return Ok(d.clone()); }
+    let data = Arc::new(reroute_engine::decode_file(std::path::Path::new(path), 300.0)?);
+    state.sounds.lock().unwrap().insert(path.to_string(), data.clone());
+    Ok(data)
+}
+
+/// Load a sound for the soundboard; returns its length in seconds.
+#[tauri::command]
+async fn load_sound(path: String, state: State<'_, EngineState>) -> Result<f64, String> {
+    let d = load_sound_data(&state, &path)?;
+    Ok(d.len() as f64 / 2.0 / 48_000.0)
+}
+
+/// Play a sound now (it can overlap others). Returns the voice id.
+#[tauri::command]
+async fn play_sound(path: String, gain: f32, looped: bool, state: State<'_, EngineState>) -> Result<u32, String> {
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    let d = load_sound_data(&state, &path)?;
+    Ok(engine.play_sample(d, gain, looped))
+}
+
+#[tauri::command]
+fn stop_sound(id: u32, state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.stop_voice(id);
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_all_sounds(state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.stop_all_voices();
+    Ok(())
+}
+
+/// Voice ids still playing.
+#[tauri::command]
+fn playing_sounds(state: State<EngineState>) -> Result<Vec<u32>, String> {
+    Ok(state.engine.lock().unwrap().clone().ok_or("engine not started")?.playing_voices())
+}
+
+/// Free a sound's memory (when its pad is removed).
+#[tauri::command]
+fn forget_sound(path: String, state: State<EngineState>) {
+    state.sounds.lock().unwrap().remove(&path);
+}
+
 /// Make a channel lower itself while another one is loud (`trigger` = None turns it off).
 #[tauri::command]
 fn set_duck(id: u32, trigger: Option<u32>, threshold: f32, reduction: f32, attack: f32, release: f32, state: State<EngineState>) -> Result<(), String> {
@@ -353,6 +402,7 @@ fn create_input(kind: String, key: String, pid: u32, state: State<EngineState>) 
         "mic" => SourceSpec::Device { device_id: key, loopback: false },
         "system" => SourceSpec::Device { device_id: key, loopback: true },
         "app" => SourceSpec::App { exe: key, pid },
+        "board" => SourceSpec::Board,
         _ => return Err("unknown input kind".into()),
     };
     let id = engine.add_input(spec)?;
@@ -614,6 +664,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // Windows starts Re-Route with --minimized so it opens in the tray, not on top of whatever you're doing.
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
@@ -666,7 +717,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, set_duck, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, load_sound, play_sound, stop_sound, stop_all_sounds, playing_sounds, forget_sound, set_duck, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }
