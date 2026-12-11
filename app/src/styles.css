@@ -207,3 +207,12 @@ main { background: #1a1b1f; }
 .padbtn:hover { background: #3d4050; }
 .padrow { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #9ca3af; }
 .padrow input[type=range] { flex: 1; min-width: 0; }
+
+/* Matrix page: slim add-channel strip (20% of the old height) and soundboard below the matrix */
+.addrow { min-height: 0; height: 11px; padding: 0; font-size: 9px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+.wl-sec { margin: 18px 0 0; font-size: 12px; font-weight: 600; color: #9ca3af; text-transform: uppercase; letter-spacing: .06em; }
+.wl .sb { padding: 10px 0 0; }
+.pad.empty { background: #212228; border: 1px solid transparent; min-height: 84px; cursor: pointer; position: relative; }
+.pad.empty:hover { background: #2a2c33; border-color: #3b4254; }
+.pad.empty::after { content: "+"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 300; color: #4ade80; opacity: 0; transition: opacity 120ms; pointer-events: none; }
+.pad.empty:hover::after, .pad.empty:focus-visible::after { opacity: 1; }

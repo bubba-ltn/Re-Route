@@ -46,6 +46,9 @@ export function Soundboard() {
             </div>
           );
         })}
+        {Array.from({ length: Math.max(1, 6 - pads.length) }, (_, i) => (
+          <button key={`empty${i}`} className="pad empty" title="Add a sound" onClick={() => addPadsFromDialog().catch(e => useStore.setState({ error: String(e) }))} />
+        ))}
       </div>
     </div>
   );

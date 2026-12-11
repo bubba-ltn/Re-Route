@@ -5,6 +5,7 @@ import { CreateChannel, CreateMix, MembersDialog, OutputDialog } from "./AddDial
 import { FxPanel } from "./FxPanel";
 import { dbToPct, pctToDb } from "../levels";
 import { RecButton } from "./RecBar";
+import { Soundboard } from "./Soundboard";
 
 const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const isVirtual = (n: string) => /virtual|cable|vb-audio|voicemeeter|elgato/i.test(n);
@@ -75,6 +76,8 @@ export function Matrix() {
         ))}
         <button className="addrow" onClick={() => setDialog({ t: "channel" })}>＋ Create virtual channel</button>
       </div>
+      <h2 className="wl-sec">Soundboard</h2>
+      <Soundboard />
       {dialog?.t === "channel" && <CreateChannel onClose={() => setDialog(null)} onCreated={id => setDialog({ t: "members", id })} />}
       {dialog?.t === "members" && <MembersDialog id={dialog.id} onClose={() => setDialog(null)} />}
       {dialog?.t === "mix" && <CreateMix onClose={() => setDialog(null)} />}
