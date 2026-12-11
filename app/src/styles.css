@@ -332,3 +332,10 @@ header .scenebtn.on { color: var(--pu); }
 /* soundboard on the matrix page: room for the glow is always there, so playing a pad never changes the size */
 .wl .sb { padding: 14px; margin: -4px -14px 0; }
 .pad { box-shadow: 0 0 0 0 transparent; border-width: 1px; }
+
+/* every crossing gets the same full stroke, whether it is empty, connected, muted or waiting
+   (adjacent strokes overlap by 1px so they stay hairlines) */
+.wl-grid > .cell, .wl-grid > .cell.on, .wl-grid > .cell.on.muted, .wl-grid > .cell.on.waiting, .wl-grid > .cell.on.own, .wl-grid > .cell.empty {
+  border: 1px solid #1f2227; margin: 0 -1px -1px 0; border-radius: 0;
+}
+.wl-grid > .cell.empty:hover { border-color: #3b4254; z-index: 1; }
