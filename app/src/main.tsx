@@ -8,6 +8,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { DriverBanner } from "./components/DriverBanner";
 import { SceneBar } from "./components/SceneBar";
 import { NewAppBar } from "./components/NewAppBar";
+import { RecBar } from "./components/RecBar";
 import { SettingsDialog } from "./components/Settings";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { reviveMissingDevices } from "./actions";
@@ -74,6 +75,7 @@ function App() {
         <span className="badge">{inTauri ? `live engine · v${version}` : "demo (mock meters)"}</span>
       </header>
       <NewAppBar />
+      <RecBar />
       <main>{view === "cables" ? <Canvas /> : <Matrix />}</main>
       {view === "cables" && <Strips />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}

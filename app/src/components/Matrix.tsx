@@ -4,6 +4,7 @@ import { key, Node, useStore } from "../store";
 import { CreateChannel, CreateMix, MembersDialog, OutputDialog } from "./AddDialogs";
 import { FxPanel } from "./FxPanel";
 import { dbToPct, pctToDb } from "../levels";
+import { RecButton } from "./RecBar";
 
 const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const isVirtual = (n: string) => /virtual|cable|vb-audio|voicemeeter|elgato/i.test(n);
@@ -60,6 +61,7 @@ export function Matrix() {
               </button>
             </div>
             <button className={s.sinkMute[k.id] ? "spk off" : "spk"} title={s.sinkMute[k.id] ? "Unmute output" : "Mute output"} onClick={() => s.setSinkMute(k.id, !s.sinkMute[k.id])}>{s.sinkMute[k.id] ? "🔇" : "🔊"}</button>
+            <RecButton side="sink" node={k} />
             <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `sink:${k.id}` ? null : `sink:${k.id}`)}>〰</button>
             <button className="icon x" title="Remove output" onClick={() => s.removeSink(k.id)}>×</button>
             <Level v={s.sinkMeter[k.id] ?? 0} muted={!!s.sinkMute[k.id]} />
@@ -95,6 +97,7 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
         </div>
         <button className={muted ? "spk off" : "spk"} title={muted ? "Unmute" : "Mute"} onClick={() => s.setSrcMute(src.id, !muted)}>{muted ? "🔇" : "🔊"}</button>
         <PctSlider db={s.srcGain[src.id] ?? 0} onDb={d => s.setSrcGain(src.id, d)} />
+        <RecButton side="source" node={src} />
         <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `source:${src.id}` ? null : `source:${src.id}`)}>〰</button>
         <button className="icon x" title="Remove channel" onClick={() => s.removeSource(src.id)}>×</button>
         <Level v={s.srcMeter[src.id] ?? 0} muted={!!s.srcMute[src.id]} />

@@ -188,3 +188,9 @@ main { background: #1a1b1f; }
 
 .ownsound { display: flex; gap: 6px; align-items: center; margin-top: 4px; font-size: 11px; color: #9ca3af; }
 .ownsound select { max-width: 220px; background: #14151a; border: 1px solid #3b4254; color: #e5e7eb; border-radius: 4px; padding: 2px 4px; font-size: 11px; }
+.recbtn { opacity: 0.6; } .recbtn:hover, .recbtn.on { opacity: 1; } .recbtn.on { color: #ef4444; }
+.recbar { display: flex; gap: 10px; align-items: center; padding: 6px 16px; background: #2a1a1d; border-bottom: 1px solid #5b2a30; font-size: 13px; color: #e5cfd2; }
+.recbar code { color: #fca5a5; word-break: break-all; }
+.recnow { color: #f87171; font-weight: 600; }
+.rowhead { grid-template-columns: 36px minmax(80px, 1fr) auto 140px auto auto; }
+.colhead { grid-template-columns: 40px minmax(0, 1fr) auto auto auto; }

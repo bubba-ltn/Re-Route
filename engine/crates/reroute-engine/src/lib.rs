@@ -9,7 +9,10 @@
 //! Streams are opened lazily: an input only runs while some channel that contains it (directly or
 //! through nested channels) has a cable to an output, and an output device only while it has cables.
 
+mod record;
 mod ring;
+pub use record::{RecSummary, Recording};
+use record::RecTap;
 
 use reroute_core::{soft_clip, Mixer, MixerHandle, SinkId, SourceId, CHANNELS};
 pub use reroute_core::{Command, Effect, Meters};
@@ -92,6 +95,9 @@ struct Slots {
     /// Insert chains, run in order. Channels: before gain. Outputs: after the mixer.
     chan_fx: Vec<Vec<FxEntry>>,
     sink_fx: Vec<Vec<FxEntry>>,
+    /// Recording taps: a channel after its fader, an output after its effects.
+    rec_chan: Vec<Option<RecTap>>,
+    rec_sink: Vec<Option<RecTap>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +132,8 @@ pub struct Engine {
     slots: Arc<Mutex<Slots>>,
     pub meters: Arc<Meters>,
     tick_stats: Arc<TickStats>,
+    /// Running recordings, keyed by (is output, index).
+    recs: Mutex<HashMap<(bool, usize), Recording>>,
     _ticker: StreamHandle,
 }
 
@@ -177,6 +185,8 @@ impl Engine {
             chans: (0..MAX_CHANNELS).map(|_| ChanRt { gain_t: 1.0, gain_cur: 1.0, ..Default::default() }).collect(),
             order: Vec::new(),
             sink: (0..MAX_SINKS).map(|_| None).collect(),
+            rec_chan: (0..MAX_CHANNELS).map(|_| None).collect(),
+            rec_sink: (0..MAX_SINKS).map(|_| None).collect(),
             chan_fx: (0..MAX_CHANNELS).map(|_| Vec::new()).collect(),
             sink_fx: (0..MAX_SINKS).map(|_| Vec::new()).collect(),
         }));
@@ -225,13 +235,15 @@ impl Engine {
                 }
                 rt.gain_cur = g;
                 ch_out[c] = buf;
+                if let Some(t) = &mut s.rec_chan[c] { t.push(&ch_out[c]); }
             }
 
             mixer.process_n(BLOCK, &ch_out, &mut outs);
             for (k, buf) in outs.iter_mut().enumerate() {
                 for e in s.sink_fx[k].iter_mut().filter(|e| !e.bypass) { e.fx.process(buf); }
+                if s.sink[k].is_some() || s.rec_sink[k].is_some() { soft_clip(buf); } // last stage: sources summing past full scale must not hard-clip
+                if let Some(t) = &mut s.rec_sink[k] { t.push(buf); }
                 if let Some(sl) = &mut s.sink[k] {
-                    soft_clip(buf); // last stage: sources summing past full scale must not hard-clip at the device
                     for (prod, stats) in sl.outs.iter_mut() { push_slice(prod, buf, stats); }
                 }
             }
@@ -241,12 +253,47 @@ impl Engine {
         let mut ins: Vec<Option<SourceSpec>> = inputs.into_iter().map(Some).collect();
         ins.resize(MAX_INPUTS, None);
         Ok(Engine {
-            slots, meters, tick_stats, _ticker: ticker,
+            slots, meters, tick_stats, _ticker: ticker, recs: Mutex::new(HashMap::new()),
             inner: Mutex::new(Inner {
                 next_fx: 0, inputs: ins, chans: vec![Chan::default(); MAX_CHANNELS], sinks, free_sinks: Vec::new(), handle,
                 xp: HashSet::new(), in_streams: HashMap::new(), in_pid: HashMap::new(), sink_streams: HashMap::new(), sink_failed: HashMap::new(),
             }),
         })
+    }
+
+    // ---- recording --------------------------------------------------------------------------
+
+    /// Record an output (what it plays, after effects and its fader) or a channel (after its fader) to a 24-bit WAV file.
+    pub fn start_recording(&self, side: Side, index: usize, path: std::path::PathBuf) -> Result<(), String> {
+        let key = (side == Side::Sink, index);
+        let mut recs = self.recs.lock().unwrap();
+        if recs.contains_key(&key) { return Err("already recording this".into()); }
+        {
+            let g = self.inner.lock().unwrap();
+            let ok = match side { Side::Sink => index < g.sinks.len() && index < MAX_SINKS, Side::Source => index < MAX_CHANNELS && g.chans[index].used };
+            if !ok { return Err("unknown channel or output".into()); }
+        }
+        let (tap, rec) = record::start(path)?;
+        let mut s = self.slots.lock().unwrap();
+        match side { Side::Sink => s.rec_sink[index] = Some(tap), Side::Source => s.rec_chan[index] = Some(tap) }
+        recs.insert(key, rec);
+        Ok(())
+    }
+
+    /// Stop and finish a recording; returns where it went and how long it is.
+    pub fn stop_recording(&self, side: Side, index: usize) -> Result<RecSummary, String> {
+        let key = (side == Side::Sink, index);
+        let rec = self.recs.lock().unwrap().remove(&key).ok_or("not recording")?;
+        { // detach the tap first so the mixer stops writing before the file is finished
+            let mut s = self.slots.lock().unwrap();
+            match side { Side::Sink => s.rec_sink[index] = None, Side::Source => s.rec_chan[index] = None }
+        }
+        rec.finish()
+    }
+
+    /// Running recordings: (is output, index, file, seconds so far, dropped blocks).
+    pub fn recordings(&self) -> Vec<(bool, usize, std::path::PathBuf, f64, u32)> {
+        self.recs.lock().unwrap().iter().map(|(&(sink, i), r)| (sink, i, r.path.clone(), r.seconds(), r.dropped_blocks())).collect()
     }
 
     // ---- commands ---------------------------------------------------------------------------

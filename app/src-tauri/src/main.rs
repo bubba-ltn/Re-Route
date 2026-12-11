@@ -292,6 +292,40 @@ fn app_output_set(exe: String, endpoint: Option<String>) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct RecDto { path: String, seconds: f64, dropped: u32 }
+
+/// Start recording an output (what it plays) or a channel to a 24-bit WAV in Music\\Re-Route Recordings. `name` is the file's name without extension.
+#[tauri::command]
+fn start_recording(app: AppHandle, side: String, index: usize, name: String, state: State<EngineState>) -> Result<String, String> {
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    let dir = app.path().audio_dir().map_err(|e| e.to_string())?.join("Re-Route Recordings");
+    let stem: String = name.chars().map(|c| if c.is_alphanumeric() || " -_().,".contains(c) { c } else { '_' }).collect();
+    let stem = stem.trim().trim_matches('.').to_string();
+    let stem = if stem.is_empty() { "Recording".to_string() } else { stem };
+    let mut path = dir.join(format!("{stem}.wav"));
+    let mut n = 2;
+    while path.exists() { path = dir.join(format!("{stem} ({n}).wav")); n += 1; }
+    let s = if side == "sink" { Side::Sink } else { Side::Source };
+    engine.start_recording(s, index, path.clone())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Stop a recording and finish its file.
+#[tauri::command]
+fn stop_recording(side: String, index: usize, state: State<EngineState>) -> Result<RecDto, String> {
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    let s = if side == "sink" { Side::Sink } else { Side::Source };
+    let sum = engine.stop_recording(s, index)?;
+    Ok(RecDto { path: sum.path.to_string_lossy().into_owned(), seconds: sum.frames as f64 / 48_000.0, dropped: sum.dropped_blocks })
+}
+
+/// Show a file in Explorer.
+#[tauri::command]
+fn reveal_file(path: String) -> Result<(), String> {
+    std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Create a channel: a virtual strip that mixes its members (apps, devices, other channels).
 #[tauri::command]
 fn create_channel(state: State<EngineState>) -> Result<u32, String> {
@@ -332,7 +366,9 @@ fn refresh_streams(state: State<EngineState>) -> Result<Vec<u32>, String> {
 
 #[tauri::command]
 fn remove_channel(id: u32, state: State<EngineState>) -> Result<(), String> {
-    state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_channel(id);
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    let _ = engine.stop_recording(Side::Source, id as usize); // a freed slot must not keep recording whatever reuses it
+    engine.remove_channel(id);
     Ok(())
 }
 
@@ -462,7 +498,9 @@ fn start_endpoint_watch(app: AppHandle) {
 
 #[tauri::command]
 fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
-    state.engine.lock().unwrap().clone().ok_or("engine not started")?.remove_sink(id);
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    let _ = engine.stop_recording(Side::Sink, id as usize);
+    engine.remove_sink(id);
     Ok(())
 }
 
@@ -620,7 +658,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

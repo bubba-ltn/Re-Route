@@ -30,6 +30,11 @@ export async function onMeters(cb: (src: number[], sink: number[]) => void): Pro
 
 export interface AppInfo { exe: string; pid: number; active: boolean }
 export const listApps = () => invoke<AppInfo[]>("list_apps");
+export interface RecResult { path: string; seconds: number; dropped: number }
+/** Record an output or channel to a WAV in Music\\Re-Route Recordings; resolves to the file path. */
+export const startRecording = (side: "source" | "sink", index: number, name: string) => invoke<string>("start_recording", { side, index, name });
+export const stopRecording = (side: "source" | "sink", index: number) => invoke<RecResult>("stop_recording", { side, index });
+export const revealFile = (path: string) => invoke<void>("reveal_file", { path });
 /** Where an app's own sound plays (device id, or null = Windows default). */
 export const appOutputGet = (exe: string) => invoke<string | null>("app_output_get", { exe });
 export const appOutputSet = (exe: string, endpoint: string | null) => invoke<void>("app_output_set", { exe, endpoint });
