@@ -1,4 +1,4 @@
-// Draws the plugin's PNG icons with no dependencies: a purple rounded tile with three meter bars.
+// OBSOLETE: the plugin icons are now the Re-Route logo (branding/logo.svg), resized from app/src-tauri/icons/icon.png. Running this would bring back the old meter-bars tiles.
 import fs from "node:fs";
 import zlib from "node:zlib";
 const crc = (() => { const t = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }); return b => { let c = ~0; for (const x of b) c = t[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; }; })();
