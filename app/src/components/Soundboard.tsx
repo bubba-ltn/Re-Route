@@ -35,12 +35,12 @@ export function Soundboard() {
           const on = (voices[p.id] ?? []).length > 0;
           return (
             <div key={p.id} className={on ? "pad on" : "pad"}>
-              <button className="padbtn" title={p.path} onClick={() => (on && p.loop ? stopPad(p.id) : void playPad(p.id))}>{on ? "▶" : "▷"} {p.name}</button>
+              <button className="padbtn" title={p.path} onClick={() => (on && p.loop ? stopPad(p.id) : void playPad(p.id))}><span className="padglyph">{on ? "▶" : "▷"}</span> {p.name}</button>
               <div className="padrow">
                 <input type="range" min={0} max={100} value={p.volume} title={`${p.volume}%`} onChange={e => updatePad(p.id, { volume: +e.target.value })} />
                 <span>{p.volume}%</span>
                 <label title="Repeat until stopped"><input type="checkbox" checked={p.loop} onChange={e => updatePad(p.id, { loop: e.target.checked })} /> loop</label>
-                {on && <button className="icon" title="Stop" onClick={() => stopPad(p.id)}>⏹</button>}
+                <button className="icon padstop" title="Stop" aria-hidden={!on} tabIndex={on ? 0 : -1} style={{ visibility: on ? "visible" : "hidden" }} onClick={() => stopPad(p.id)}>⏹</button>
                 <button className="icon x" style={{ opacity: 1 }} title="Remove" onClick={() => removePad(p.id)}>×</button>
               </div>
             </div>
