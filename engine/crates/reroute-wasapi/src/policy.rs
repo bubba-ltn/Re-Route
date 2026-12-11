@@ -15,7 +15,7 @@ extern "system" {
 }
 
 const RENDER_SUFFIX: &str = "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
-const PREFIX: &str = r"\?\SWD#MMDEVAPI#";
+const PREFIX: &str = r"\\?\SWD#MMDEVAPI#";
 const RENDER: i32 = 0;
 const ROLES: [i32; 3] = [0, 1, 2]; // console, multimedia, communications
 const SLOT_SET: usize = 25;

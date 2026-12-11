@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AppInfo, Catalog, listApps, listCatalog } from "../engine";
+import { appOutputGet, appOutputSet, AppInfo, Catalog, listApps, listCatalog } from "../engine";
 import { findVbCables } from "../cables";
 import { dbToPct, pctToDb } from "../levels";
 import { describeControl, midiPorts, openMidi, useMidi } from "../midi";
@@ -25,6 +25,25 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 type InputMember = Extract<Member, { type: "input" }>;
 const sameInput = (a: Member, b: InputMember) => a.type === "input" && a.kind === b.kind && a.key === b.key;
+
+/** Where an app's own sound plays. Re-Route copies the app's audio into the channel either way; pointing the original at a device you don't listen to (or an unused cable) leaves only the mixed version audible. */
+function AppOwnSound({ exe }: { exe: string }) {
+  const [cat, setCat] = useState<Catalog | null>(null);
+  const [cur, setCur] = useState<string | null | undefined>(undefined); // undefined = unknown (app not running)
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { listCatalog().then(setCat).catch(() => {}); appOutputGet(exe).then(setCur).catch(() => setCur(undefined)); }, [exe]);
+  if (cur === undefined) return null;
+  const change = (v: string) => { setErr(null); appOutputSet(exe, v || null).then(() => setCur(v || null)).catch(e => setErr(String(e))); };
+  return (
+    <label className="ownsound">Its own sound plays on
+      <select value={cur ?? ""} onChange={e => change(e.target.value)}>
+        <option value="">Windows default</option>
+        {cat?.renders.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+      </select>
+      {err && <em className="bad"> {err}</em>}
+    </label>
+  );
+}
 
 /** Apps with audio, microphones/inputs, and each output's system audio. Calls onPick with the chosen input. */
 function SourceList({ taken, onPick }: { taken: (m: InputMember) => boolean; onPick: (m: InputMember) => void }) {
@@ -97,6 +116,7 @@ export function MembersDialog({ id, onClose }: { id: number; onClose: () => void
             {m.type === "channel" ? "🎚 " : m.kind === "mic" ? "🎙 " : m.kind === "system" ? "🖥 " : "▶ "}{label(m)}
             {m.type === "input" && m.missing && <em className="bad"> not found</em>}
             {m.type === "input" && m.inputId !== undefined && waiting[m.inputId] && <em className="wait"> waiting for app</em>}
+            {m.type === "input" && m.kind === "app" && <AppOwnSound exe={m.key} />}
           </span>
           <button className="icon" title="Remove" onClick={() => apply(members.filter((_, j) => j !== i))}>×</button>
         </div>

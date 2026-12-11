@@ -30,6 +30,9 @@ export async function onMeters(cb: (src: number[], sink: number[]) => void): Pro
 
 export interface AppInfo { exe: string; pid: number; active: boolean }
 export const listApps = () => invoke<AppInfo[]>("list_apps");
+/** Where an app's own sound plays (device id, or null = Windows default). */
+export const appOutputGet = (exe: string) => invoke<string | null>("app_output_get", { exe });
+export const appOutputSet = (exe: string, endpoint: string | null) => invoke<void>("app_output_set", { exe, endpoint });
 /** Engine ids are reused after removal; the UI keeps its own stable uid per node. */
 export const createChannel = () => invoke<number>("create_channel");
 /** A capture input (app, microphone, or an output's system audio). Same kind+key always returns the same id. */

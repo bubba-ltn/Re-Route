@@ -4,7 +4,7 @@ use reroute_core::dsp::{self, Kind as FxKind, Params as FxParams};
 use reroute_core::{SinkId, SourceId};
 use reroute_engine::{Command as EngineCommand, Engine, FxId, Side, SinkSpec, SourceSpec};
 use reroute_vst::{Editor, EditorTarget, PluginInfo, VstEffect};
-use reroute_wasapi::{list_app_sessions, list_devices, Flow};
+use reroute_wasapi::{get_app_output, list_app_sessions, list_devices, set_app_output, Flow};
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
@@ -275,6 +275,21 @@ fn list_apps() -> Result<Vec<AppInfo>, String> {
         .filter(|a| Some(&a.exe) != me.as_ref())
         .map(|a| AppInfo { exe: a.exe, pid: a.pid, active: a.active })
         .collect())
+}
+
+/// Where Windows plays an app's own sound: a device id, or None for the system default. Needs the app to have an audio session.
+#[tauri::command]
+fn app_output_get(exe: String) -> Result<Option<String>, String> {
+    let a = list_app_sessions()?.into_iter().find(|a| a.exe.eq_ignore_ascii_case(&exe)).ok_or("that app has no audio session right now")?;
+    get_app_output(a.pids.first().copied().unwrap_or(a.pid))
+}
+
+/// Pin an app's own sound to a playback device (None = back to the system default). Windows remembers it per app.
+#[tauri::command]
+fn app_output_set(exe: String, endpoint: Option<String>) -> Result<(), String> {
+    let a = list_app_sessions()?.into_iter().find(|a| a.exe.eq_ignore_ascii_case(&exe)).ok_or("that app has no audio session right now")?;
+    for pid in &a.pids { set_app_output(*pid, endpoint.as_deref())?; }
+    Ok(())
 }
 
 /// Create a channel: a virtual strip that mixes its members (apps, devices, other channels).
@@ -605,7 +620,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

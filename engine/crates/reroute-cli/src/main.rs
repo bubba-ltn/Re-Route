@@ -97,11 +97,11 @@ fn main() {
             use reroute_wasapi::spawn_render;
             let secs: u64 = args[2].parse().unwrap_or(5);
             let freq: f32 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(440.0);
-            let play = find(&devs, Flow::Render, &args[1]);
-            println!("playing {freq} Hz into {} for {secs}s", play.name);
+            let (play_id, play_name) = if args[1] == "default" { ("default".to_string(), "the default device".to_string()) } else { let d = find(&devs, Flow::Render, &args[1]); (d.id.clone(), d.name.clone()) };
+            println!("playing {freq} Hz into {play_name} for {secs}s");
             let mut phase = 0.0f32;
             let step = 2.0 * std::f32::consts::PI * freq / 48_000.0;
-            let _p = spawn_render(play.id.clone(), move |buf| {
+            let _p = spawn_render(play_id, move |buf| {
                 for fr in buf.chunks_exact_mut(2) { let v = 0.3 * phase.sin(); fr[0] = v; fr[1] = v; phase = (phase + step) % (2.0 * std::f32::consts::PI); }
             }).unwrap_or_else(|e| { eprintln!("can't play: {e}"); std::process::exit(1) });
             std::thread::sleep(Duration::from_secs(secs));

@@ -16,11 +16,13 @@ drift compensation is a 1-frame linear stretch (swap for `rubato` later); UI lis
 
 Note: this machine already has Elgato Wave Link virtual devices; they appear as ordinary devices.
 
-## Per-app redirect spike (Windows 11 build 26300)
-- Factory `Windows.Media.Internal.AudioPolicyConfig` activates with IID `ab3d4648-e242-459f-b02f-541c70306324` (the `...632d` spelling gives E_NOINTERFACE).
-- `GetPersistedDefaultAudioEndpoint` (vtable slot 26) works: returns empty = system default.
-- `SetPersistedDefaultAudioEndpoint` (slot 25) returns E_INVALIDARG for every device-id string tried
-  (`\?\SWD#MMDEVAPI#{id}#{e6327cad-...}`, upper-case, no suffix, bare id) and several apps/outputs.
-- Next step: pin one app to an output in Windows Settings > System > Sound > Volume mixer, then run
-  `reroute-cli redirect <exe>` to read back the exact string Windows stores, and match it.
-- CLI: `reroute-cli redirect <exe> [<output>|default]` (code: `reroute-wasapi/src/policy.rs`).
+## Per-app output (Windows 11 build 26300)
+- Factory `Windows.Media.Internal.AudioPolicyConfig`, IID `ab3d4648-e242-459f-b02f-541c70306324`; Get is vtable slot 26, Set is slot 25.
+- The device string must start with **two** backslashes: `\\?\SWD#MMDEVAPI#{endpoint id}#{e6327cad-dcec-4949-ae8a-991e976a79d2}`.
+  (The first spike used one backslash and got E_INVALIDARG for every device.)
+- Windows stores the pin per executable and applies it to streams the app opens afterwards; an app that doesn't reopen its stream
+  when Windows invalidates it (our test tone tool) goes quiet instead of moving.
+- Process-loopback capture of an app works the same whether or not it is pinned, so Re-Route still receives the audio.
+- Re-Route exposes it as "Its own sound plays on" next to each app in a channel (commands `app_output_get` / `app_output_set`).
+  There is no automatic "silence the original": that needs a dead-end playback device (a spare VB cable or a driver endpoint), which this setup doesn't have.
+- CLI: `reroute-cli redirect <exe> [<output>|default]`, and `reroute-cli tone default <secs>` plays through the default device like a normal app.

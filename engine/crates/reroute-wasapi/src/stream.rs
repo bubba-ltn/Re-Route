@@ -68,7 +68,8 @@ unsafe fn open(device_id: &str, extra_flags: u32) -> Result<Opened, String> {
     thread_setup();
     let enumr: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(e)?;
     let wide: Vec<u16> = device_id.encode_utf16().chain(std::iter::once(0)).collect();
-    let dev = enumr.GetDevice(PCWSTR(wide.as_ptr())).map_err(e)?;
+    // "default" opens the current default playback device the way a normal app does (per-app output settings apply to it).
+    let dev = if device_id == "default" { enumr.GetDefaultAudioEndpoint(windows::Win32::Media::Audio::eRender, windows::Win32::Media::Audio::eConsole).map_err(e)? } else { enumr.GetDevice(PCWSTR(wide.as_ptr())).map_err(e)? };
     let client: IAudioClient = dev.Activate(CLSCTX_ALL, None).map_err(e)?;
     init_client(client, extra_flags, 200_000)
 }
