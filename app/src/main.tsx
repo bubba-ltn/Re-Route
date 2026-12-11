@@ -14,6 +14,11 @@ import { SettingsDialog } from "./components/Settings";
 import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
 import { reviveMissingDevices } from "./actions";
 import { restoreLayout, startAutosave } from "./persist";
+import "@fontsource/inter-tight/400.css";
+import "@fontsource/inter-tight/500.css";
+import "@fontsource/inter-tight/600.css";
+import "@fontsource/jetbrains-mono/400.css";
+import logo from "./logo.svg";
 import "./styles.css";
 
 function App() {
@@ -54,7 +59,7 @@ function App() {
   return (
     <div className="shell">
       <header>
-        <h1>Re-Route</h1>
+        <h1><img src={logo} alt="" width={22} height={22} />Re-Route</h1>
         <nav>
           <button className={view === "matrix" ? "active" : ""} onClick={() => setView("matrix")}>Matrix</button>
           <button className={view === "cables" ? "active" : ""} onClick={() => setView("cables")}>Cables</button>

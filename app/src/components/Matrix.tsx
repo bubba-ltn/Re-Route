@@ -23,20 +23,23 @@ function Avatar({ node }: { node: Node }) {
   return <div className="avatar" style={{ background: node.kind === "channel" ? `hsl(${hue(node.name)} 50% 40%)` : "#3a3f4d" }}>{glyph}</div>;
 }
 
-/** A 0-100 % volume slider with its value written next to it. `db` in, dB out (the store keeps dB). */
-function PctSlider({ db, onDb }: { db: number; onDb: (db: number) => void }) {
+/** Live level (linear peak) as a 0-100 % bar position over a -60..0 dB scale, and whether it is clipping (above -1 dBFS). */
+const lvPct = (v: number) => (v <= 0 ? 0 : Math.max(0, Math.min(100, ((20 * Math.log10(v) + 60) / 60) * 100)));
+const clips = (v: number) => v >= 0.891;
+
+/** A 0-100 % volume slider with its value written next to it. `db` in, dB out (the store keeps dB).
+ *  `level` draws the live meter behind the bar as a darker shade of the bar's colour (red when clipping). */
+function PctSlider({ db, onDb, level, tone }: { db: number; onDb: (db: number) => void; level?: number; tone?: "src" | "out" | "send" }) {
   const p = dbToPct(db);
   return (
     <div className="sl">
-      <input type="range" min={0} max={100} step={1} value={p} onChange={e => onDb(pctToDb(+e.target.value))} title={`${p}%`} />
-      <span>{p}%</span>
+      <div className="vbar">
+        {level !== undefined && <div className={`lv ${tone ?? ""}${clips(level) ? " clip" : ""}`} style={{ width: `${lvPct(level)}%` }} />}
+        <input type="range" min={0} max={100} step={1} value={p} style={{ ["--p" as string]: `${p}%` }} onChange={e => onDb(pctToDb(+e.target.value))} title={`${p}%`} />
+      </div>
+      <span>{p}</span>
     </div>
   );
-}
-
-function Level({ v, muted }: { v: number; muted?: boolean }) {
-  const db = v <= 0 ? -60 : Math.max(-60, 20 * Math.log10(v));
-  return <div className="lvl"><div style={{ width: `${((db + 60) / 60) * 100}%`, background: muted ? "#6b7280" : db > -3 ? "#ef4444" : db > -12 ? "#eab308" : "#22c55e" }} /></div>;
 }
 
 export function Matrix() {
@@ -44,6 +47,8 @@ export function Matrix() {
   const [dialog, setDialog] = useState<null | { t: "channel" } | { t: "mix" } | { t: "members"; id: number } | { t: "device"; id: number }>(null);
   const [fxOpen, setFxOpen] = useState<string | null>(null);
   const cols = s.sinks.length;
+  // An output is "live" when an unmuted channel is sending to it through an unmuted send.
+  const sinkLive = (k: number) => !s.sinkMute[k] && s.sources.some(src => !s.srcMute[src.id] && s.xp[key(src.id, k)] !== undefined && !s.xpMute[key(src.id, k)]);
 
   return (
     <div className="wl">
@@ -53,19 +58,19 @@ export function Matrix() {
       <div className="wl-grid" style={{ gridTemplateColumns: `360px ${"250px ".repeat(cols)}64px` }}>
         <div />
         {s.sinks.map(k => (
-          <div key={k.id} className={`colhead${s.sinkMute[k.id] ? " muted" : ""}`}>
+          <div key={k.id} className={`colhead${s.sinkMute[k.id] ? " muted" : ""}${sinkLive(k.id) ? " live" : ""}`}>
             <Avatar node={k} />
             <div className="ct">
               <div className="nm" title={k.name}>{s.monitor.target === k.uid && <span title="Monitored">🎧 </span>}{k.name}</div>
               <button className={k.devices?.length ? (k.missing?.length ? "chip bad" : "chip") : "chip dim"} title={k.devices?.map(d => d.name).join("\n") || "Choose output devices"} onClick={() => setDialog({ t: "device", id: k.id })}>
                 {k.devices?.length ? `${k.devices[0].name}${k.devices.length > 1 ? ` +${k.devices.length - 1} more` : ""}${k.missing?.length ? " (not found)" : ""}` : "Virtual only · choose device"}
               </button>
+              <PctSlider db={s.sinkGain[k.id] ?? 0} onDb={d => s.setSinkGain(k.id, d)} level={s.sinkMeter[k.id] ?? 0} tone="out" />
             </div>
-            <button className={s.sinkMute[k.id] ? "spk off" : "spk"} title={s.sinkMute[k.id] ? "Unmute output" : "Mute output"} onClick={() => s.setSinkMute(k.id, !s.sinkMute[k.id])}>{s.sinkMute[k.id] ? "🔇" : "🔊"}</button>
+            <button className={s.sinkMute[k.id] ? "spk off" : "spk"} title={s.sinkMute[k.id] ? "Unmute output" : "Mute output"} onClick={() => s.setSinkMute(k.id, !s.sinkMute[k.id])}>M</button>
             <RecButton side="sink" node={k} />
             <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `sink:${k.id}` ? null : `sink:${k.id}`)}>〰</button>
             <button className="icon x" title="Remove output" onClick={() => s.removeSink(k.id)}>×</button>
-            <Level v={s.sinkMeter[k.id] ?? 0} muted={!!s.sinkMute[k.id]} />
             {fxOpen === `sink:${k.id}` && <div className="pop"><FxPanel side="sink" index={k.id} /></div>}
           </div>
         ))}
@@ -90,20 +95,20 @@ export function Matrix() {
 function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: string | null; setFxOpen: (k: string | null) => void; openMembers: () => void }) {
   const s = useStore();
   const muted = !!s.srcMute[src.id];
+  const live = !muted && s.sinks.some(k => s.xp[key(src.id, k.id)] !== undefined && !s.xpMute[key(src.id, k.id)]);
   return (
     <>
-      <div className={`rowhead${muted ? " muted" : ""}`}>
+      <div className={`rowhead${muted ? " muted" : ""}${live ? " live" : ""}`}>
         <Avatar node={src} />
         <div className="ct">
           <div className="nm" title={src.name}>{src.name}</div>
           <button className={(src.members ?? []).length ? "chip" : "chip dim"} title="Add or remove apps, inputs and channels" onClick={openMembers}>{summary(src, s.sources)}</button>
         </div>
-        <button className={muted ? "spk off" : "spk"} title={muted ? "Unmute" : "Mute"} onClick={() => s.setSrcMute(src.id, !muted)}>{muted ? "🔇" : "🔊"}</button>
-        <PctSlider db={s.srcGain[src.id] ?? 0} onDb={d => s.setSrcGain(src.id, d)} />
+        <button className={muted ? "spk off" : "spk"} title={muted ? "Unmute" : "Mute"} onClick={() => s.setSrcMute(src.id, !muted)}>M</button>
+        <PctSlider db={s.srcGain[src.id] ?? 0} onDb={d => s.setSrcGain(src.id, d)} level={muted ? 0 : s.srcMeter[src.id] ?? 0} tone="src" />
         <RecButton side="source" node={src} />
         <button className="icon" title="Effects" onClick={() => setFxOpen(fxOpen === `source:${src.id}` ? null : `source:${src.id}`)}>〰</button>
         <button className="icon x" title="Remove channel" onClick={() => s.removeSource(src.id)}>×</button>
-        <Level v={s.srcMeter[src.id] ?? 0} muted={!!s.srcMute[src.id]} />
         {fxOpen === `source:${src.id}` && <div className="pop"><FxPanel side="source" index={src.id} /></div>}
       </div>
       {s.sinks.map(k => {
@@ -114,9 +119,9 @@ function Row({ src, fxOpen, setFxOpen, openMembers }: { src: Node; fxOpen: strin
         const dead = m || muted || !!s.sinkMute[k.id]; // this send is silent: its own mute, or its source or output is muted
         if (!on) return <button key={k.id} className="cell empty" title="Click to connect" onClick={() => s.connect(src.id, k.id)} />;
         return (
-          <div key={k.id} className={`cell on${dead ? " muted" : ""}${m ? " own" : ""}`}>
-            <button className="spk" title={m ? "Unmute" : "Mute"} onClick={() => s.toggleXpMute(src.id, k.id)}>{m ? "🔇" : "🔊"}</button>
-            <PctSlider db={db} onDb={d => s.setXp(src.id, k.id, d)} />
+          <div key={k.id} className={`cell on${dead ? " muted" : " lit"}${m ? " own" : ""}`}>
+            <button className="spk" title={m ? "Unmute" : "Mute"} onClick={() => s.toggleXpMute(src.id, k.id)}>M</button>
+            <PctSlider db={db} onDb={d => s.setXp(src.id, k.id, d)} tone="send" />
             <button className="icon x" title="Disconnect" onClick={() => s.disconnect(src.id, k.id)}>×</button>
           </div>
         );
