@@ -382,7 +382,7 @@ header { border-bottom-color: var(--stroke); }
 
 /* popup windows: everything behind is blurred 25px and darkened 25%; opening and closing fade over 250ms */
 .overlay { background: rgba(0, 0, 0, 0); -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); transition: background-color 250ms ease, backdrop-filter 250ms ease, -webkit-backdrop-filter 250ms ease; }
-.overlay.in { background: rgba(0, 0, 0, .25); -webkit-backdrop-filter: blur(25px); backdrop-filter: blur(25px); }
+.overlay.in { background: rgba(0, 0, 0, .25); -webkit-backdrop-filter: blur(15px); backdrop-filter: blur(15px); }
 .overlay .modal { opacity: 0; transform: translateY(8px) scale(.98); transition: opacity 250ms ease, transform 250ms ease; background: #101115; border-color: #23262c; box-shadow: 0 24px 60px #0008; }
 .overlay.in .modal { opacity: 1; transform: none; }
 .modal .mh { padding: 14px 16px 14px 20px; border-bottom-color: #1f2227; }
