@@ -1,22 +1,31 @@
 import { dbToPct } from "../levels";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  BaseEdge, Background, Connection, Edge, EdgeLabelRenderer, EdgeProps, getBezierPath, Handle,
+  BaseEdge, Background, Connection, ConnectionMode, Edge, EdgeLabelRenderer, EdgeProps, getBezierPath, Handle,
   Node as RFNode, NodeProps, Position, ReactFlow, ReactFlowProvider, useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { key, useStore } from "../store";
+import { Device, key, useStore } from "../store";
 import { Meter } from "./Meter";
+import { setMonitor } from "../actions";
+import { inTauri, listCatalog } from "../engine";
 
-type PortData = { side: "src" | "sink"; id: number; name: string; kind: string };
+type PortData = { side: "src" | "sink" | "mon"; id: number; name: string; kind: string; sub?: string; device?: Device };
+
+const isVirtual = (n: string) => /virtual|cable|vb-audio|voicemeeter|elgato|re-route/i.test(n);
+/** The invisible handle that covers a whole node, so a cable can be dragged from anywhere on it. */
+const COVER: React.CSSProperties = { left: 0, top: 0, right: "auto", bottom: "auto", width: "100%", height: "100%", transform: "none", opacity: 0, borderRadius: 8, border: 0, background: "transparent" };
 
 function PortNode({ data }: NodeProps<RFNode<PortData>>) {
-  const level = useStore(s => (data.side === "src" ? s.srcMeter[data.id] : s.sinkMeter[data.id]) ?? 0);
+  const level = useStore(s => (data.side === "src" ? s.srcMeter[data.id] : data.side === "sink" ? s.sinkMeter[data.id] : 0) ?? 0);
   return (
     <div className={`port ${data.side} ${data.kind}`}>
       <div className="pname">{data.name}</div>
-      <Meter level={level} />
-      <Handle type={data.side === "src" ? "source" : "target"} position={data.side === "src" ? Position.Right : Position.Left} />
+      {data.sub && <div className="psub">{data.sub}</div>}
+      {data.side !== "mon" && <Meter level={level} />}
+      {data.side !== "src" && <Handle id="in" type="target" position={Position.Left} />}
+      {data.side !== "mon" && <Handle id="out" type="source" position={Position.Right} />}
+      <Handle id="drag" type="source" position={Position.Right} style={COVER} />
     </div>
   );
 }
@@ -25,12 +34,15 @@ function CableEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, tar
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   const db = useStore(s => s.xp[key(data!.s, data!.k)] ?? 0);
   const setXp = useStore(s => s.setXp);
+  const disconnect = useStore(s => s.disconnect);
   const live = useStore(s => s.srcMeter[data!.s] ?? 0);
   return (
     <>
-      <BaseEdge id={id} path={path} style={{ stroke: `hsl(${200 + data!.s * 30} 80% 60%)`, strokeWidth: 2 + live * 3 }} />
+      <BaseEdge id={id} path={path} interactionWidth={24} style={{ stroke: `hsl(${200 + data!.s * 30} 80% 60%)`, strokeWidth: 2 + live * 3 }} />
       <EdgeLabelRenderer>
-        <div className="edge-label nodrag nopan" style={{ transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)` }}
+        <div className="edge-label nodrag nopan" title="Scroll to change the level. Double-click to detach."
+          style={{ transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)` }}
+          onDoubleClick={() => disconnect(data!.s, data!.k)}
           onWheel={e => setXp(data!.s, data!.k, Math.max(-60, Math.min(12, db - Math.sign(e.deltaY))))}>
           {dbToPct(db)}%
         </div>
@@ -39,31 +51,67 @@ function CableEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, tar
   );
 }
 
+/** An output routed to a monitor device (headphones). Only one output can be monitored at a time. */
+function MonitorEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }: EdgeProps) {
+  const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  return <BaseEdge id={id} path={path} interactionWidth={24} style={{ stroke: "#ff2bd6", strokeWidth: 2, strokeDasharray: "6 4" }} />;
+}
+
 const nodeTypes = { port: PortNode };
-const edgeTypes = { cable: CableEdge };
+const edgeTypes = { cable: CableEdge, monitor: MonitorEdge };
 
 function Inner() {
-  const { sources, sinks, xp, connect, disconnect } = useStore();
+  const { sources, sinks, xp, connect, disconnect, monitor } = useStore();
+  const [renders, setRenders] = useState<Device[]>([]);
+  useEffect(() => { listCatalog().then(c => setRenders(c.renders)).catch(() => { if (!inTauri) setRenders([{ id: "demo-hp", name: "Headphones (Realtek)" }, { id: "demo-spk", name: "Speakers" }]); }); }, [sinks.length]);
+  // Monitor devices: the physical outputs (not the virtual cables), plus the one currently in use.
+  const monitors = useMemo(() => {
+    const list = renders.filter(d => !isVirtual(d.name));
+    if (monitor.device && !list.some(d => d.id === monitor.device!.id)) list.push(monitor.device);
+    return list;
+  }, [renders, monitor.device]);
+
   const nodes = useMemo<RFNode<PortData>[]>(() => [
-    ...sources.map((n, i) => ({ id: `s${n.id}`, type: "port", position: { x: 40, y: 20 + i * 64 }, draggable: true, data: { side: "src" as const, id: n.id, name: n.name, kind: n.kind } })),
-    ...sinks.map((n, i) => ({ id: `k${n.id}`, type: "port", position: { x: 620, y: 20 + i * 64 }, draggable: true, data: { side: "sink" as const, id: n.id, name: n.name, kind: n.kind } })),
-  ], [sources, sinks]);
-  const edges = useMemo<Edge[]>(() => Object.keys(xp).filter(k => sinks.some(n => n.id === +k.split(":")[1])).map(k => {
-    const [s, t] = k.split(":").map(Number);
-    return { id: `e${k}`, source: `s${s}`, target: `k${t}`, type: "cable", data: { s, k: t } };
-  }), [xp, sinks]);
+    ...sources.map((n, i) => ({ id: `s${n.id}`, type: "port", position: { x: 40, y: 20 + i * 64 }, draggable: false, data: { side: "src" as const, id: n.id, name: n.name, kind: n.kind } })),
+    ...sinks.map((n, i) => ({ id: `k${n.id}`, type: "port", position: { x: 400, y: 20 + i * 64 }, draggable: false, data: { side: "sink" as const, id: n.id, name: n.name, kind: n.kind } })),
+    ...monitors.map((d, i) => ({ id: `m${d.id}`, type: "port", position: { x: 760, y: 20 + i * 64 }, draggable: false, data: { side: "mon" as const, id: i, name: d.name, kind: "monitor", sub: "Monitor", device: d } })),
+  ], [sources, sinks, monitors]);
+  const edges = useMemo<Edge[]>(() => {
+    const cables: Edge[] = Object.keys(xp).filter(k => sinks.some(n => n.id === +k.split(":")[1])).map(k => {
+      const [s, t] = k.split(":").map(Number);
+      return { id: `e${k}`, source: `s${s}`, sourceHandle: "out", target: `k${t}`, targetHandle: "in", type: "cable", data: { s, k: t } };
+    });
+    const sink = monitor.target ? sinks.find(n => n.uid === monitor.target) : undefined;
+    if (sink && monitor.device) cables.push({ id: "emon", source: `k${sink.id}`, sourceHandle: "out", target: `m${monitor.device.id}`, targetHandle: "in", type: "monitor" });
+    return cables;
+  }, [xp, sinks, monitor.target, monitor.device]);
 
   const rf = useReactFlow();
-  const count = sources.length + sinks.length;
+  const count = sources.length + sinks.length + monitors.length;
   useEffect(() => { const t = setTimeout(() => rf.fitView({ padding: 0.1, duration: 200 }), 50); return () => clearTimeout(t); }, [count]);
 
+  // A cable can be dragged from anywhere on a node and dropped anywhere on another: work out which two it joins.
   const onConnect = (c: Connection) => {
-    if (c.source?.startsWith("s") && c.target?.startsWith("k")) connect(+c.source.slice(1), +c.target.slice(1));
+    const a = c.source ?? "", b = c.target ?? "";
+    const pair = (p: string, q: string) => (a.startsWith(p) && b.startsWith(q) ? [a, b] : b.startsWith(p) && a.startsWith(q) ? [b, a] : null);
+    const sk = pair("s", "k");
+    if (sk) { connect(+sk[0].slice(1), +sk[1].slice(1)); return; }
+    const km = pair("k", "m");
+    if (km) {
+      const sink = sinks.find(n => n.id === +km[0].slice(1));
+      const dev = monitors.find(d => `m${d.id}` === km[1]);
+      if (sink && dev) setMonitor(sink.uid, dev).catch(e => useStore.setState({ error: String(e) }));
+    }
+  };
+  const detach = (e: Edge) => {
+    if (e.type === "monitor") void setMonitor(null);
+    else disconnect((e.data as any).s, (e.data as any).k);
   };
   return (
     <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onConnect={onConnect}
-      onEdgesDelete={es => es.forEach(e => disconnect((e.data as any).s, (e.data as any).k))}
-      deleteKeyCode={["Backspace", "Delete"]} fitView minZoom={0.2} colorMode="dark" nodesConnectable edgesFocusable>
+      connectionMode={ConnectionMode.Loose} onEdgeDoubleClick={(_, e) => detach(e)}
+      onEdgesDelete={es => es.forEach(detach)} zoomOnDoubleClick={false}
+      deleteKeyCode={["Backspace", "Delete"]} fitView minZoom={0.2} colorMode="dark" nodesConnectable nodesDraggable={false} edgesFocusable>
       <Background />
     </ReactFlow>
   );

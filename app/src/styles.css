@@ -312,3 +312,23 @@ header .scenebtn.on { color: var(--pu); }
 .mbtn.primary { background: var(--pu); border-color: var(--pu); color: #0b0c0e; }
 .newapp { background: #0f1519; border-bottom-color: #1b2a33; }
 .recbar { background: #130e12; }
+
+/* layout: header, optional bars, then the page; flex so extra bars can't steal the page's row */
+.shell { display: flex; flex-direction: column; height: 100vh; }
+.shell > main { flex: 1; min-height: 0; }
+.tabcount { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: var(--pu); color: #0b0c0e; font-family: var(--mono); font-size: 10px; }
+.un { padding: 24px; max-width: 860px; }
+.unrow { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #16181c; }
+.unrow.dim { opacity: .6; }
+.uninfo { flex: 1; min-width: 0; }
+.unrow select { background: #101115; border: 1px solid #23262c; color: #e8e6e1; border-radius: 4px; padding: 6px 8px; min-width: 160px; }
+.unh { margin: 32px 0 4px; font-size: 12px; font-weight: 500; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+/* canvas nodes in the new look; the monitor column */
+.port { background: #101115; border-color: #23262c; border-radius: 6px; position: relative; cursor: crosshair; }
+.port.mon { border-color: #ff2bd6; width: 190px; }
+.port.src { border-color: #22e5f5; }
+.port.sink, .port.mix { border-color: #ff2bd6; }
+.psub { font-size: 10px; color: var(--dim); margin-bottom: 4px; }
+/* soundboard on the matrix page: room for the glow is always there, so playing a pad never changes the size */
+.wl .sb { padding: 14px; margin: -4px -14px 0; }
+.pad { box-shadow: 0 0 0 0 transparent; border-width: 1px; }

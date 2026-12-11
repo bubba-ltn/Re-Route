@@ -7,7 +7,8 @@ import { startMockMeters, useStore } from "./store";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { DriverBanner } from "./components/DriverBanner";
 import { SceneBar } from "./components/SceneBar";
-import { NewAppBar } from "./components/NewAppBar";
+import { Unassigned } from "./components/Unassigned";
+import { useAppWatch } from "./appwatch";
 import { RecBar } from "./components/RecBar";
 import { Soundboard } from "./components/Soundboard";
 import { SettingsDialog } from "./components/Settings";
@@ -23,6 +24,7 @@ import "./styles.css";
 
 function App() {
   const [health, setHealth] = useState<Health | null>(null);
+  const unassigned = useAppWatch(s => s.pending.length);
   const [baseline, setBaseline] = useState(0);
   useEffect(() => {
     if (!inTauri) return;
@@ -32,7 +34,7 @@ function App() {
   }, []);
   const [version, setVersion] = useState("");
   useEffect(() => { if (inTauri) import("@tauri-apps/api/app").then(m => m.getVersion()).then(setVersion); }, []);
-  const [view, setView] = useState<"cables" | "matrix" | "board">("matrix");
+  const [view, setView] = useState<"cables" | "matrix" | "board" | "unassigned">("matrix");
   const [settings, setSettings] = useState(false);
   const { error, clearError, setMeters } = useStore();
 
@@ -64,6 +66,7 @@ function App() {
           <button className={view === "matrix" ? "active" : ""} onClick={() => setView("matrix")}>Matrix</button>
           <button className={view === "cables" ? "active" : ""} onClick={() => setView("cables")}>Cables</button>
           <button className={view === "board" ? "active" : ""} onClick={() => setView("board")}>Soundboard</button>
+          <button className={view === "unassigned" ? "active" : ""} onClick={() => setView("unassigned")}>Unassigned{unassigned > 0 && <span className="tabcount">{unassigned}</span>}</button>
         </nav>
         <SceneBar />
         <UpdateBanner />
@@ -81,9 +84,8 @@ function App() {
         {error && <span className="error" onClick={clearError} title="Click to dismiss">⚠ {error}</span>}
         <span className="badge">{inTauri ? `live engine · v${version}` : "demo (mock meters)"}</span>
       </header>
-      <NewAppBar />
       <RecBar />
-      <main>{view === "cables" ? <Canvas /> : view === "board" ? <Soundboard /> : <Matrix />}</main>
+      <main>{view === "cables" ? <Canvas /> : view === "board" ? <Soundboard /> : view === "unassigned" ? <Unassigned /> : <Matrix />}</main>
       {view === "cables" && <Strips />}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
     </div>

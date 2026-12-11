@@ -17,9 +17,9 @@ function NewAppsSetting() {
         <small>When an app that isn't in any channel starts playing audio.{ignored.length > 0 && <> <a href="#" onClick={e => { e.preventDefault(); set({ ignored: [] }); }}>Forget {ignored.length} ignored</a></>}</small>
       </span>
       <select value={value} onChange={e => change(e.target.value)}>
-        <option value="ask">Ask me</option>
+        <option value="ask">List them under Unassigned</option>
         {channels.map(c => <option key={c.uid} value={`auto:${c.uid}`}>Add to {c.name}</option>)}
-        <option value="off">Leave them alone</option>
+        <option value="off">Don't track them</option>
       </select>
     </div>
   );
