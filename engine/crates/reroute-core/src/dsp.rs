@@ -432,3 +432,82 @@ mod tests {
     }
 }
 
+
+// ---------------------------------------------------------------- ducking
+
+/// "Lower this channel while another one is loud" (music under a microphone).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DuckCfg {
+    /// The channel to listen to (engine channel index).
+    pub trigger: usize,
+    /// Ducking starts when the trigger's level goes above this.
+    pub threshold_db: f32,
+    /// How far to lower the channel while ducked (a negative number of dB).
+    pub reduction_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+}
+
+/// Follows the trigger level block by block and returns the gain to apply across each block.
+#[derive(Debug, Clone)]
+pub struct Ducker { pub cfg: DuckCfg, gain: f32, hold_ms_left: f32 }
+
+/// How long ducking stays on after the trigger drops below the threshold, so speech pauses between words don't pump the music.
+const DUCK_HOLD_MS: f32 = 250.0;
+
+impl Ducker {
+    pub fn new(cfg: DuckCfg) -> Self { Self { cfg, gain: 1.0, hold_ms_left: 0.0 } }
+    /// `trigger_peak` is the trigger's linear peak over the last block; `block_ms` the block length.
+    /// Returns (gain at the start of the block, gain at its end) for a linear ramp.
+    pub fn block(&mut self, trigger_peak: f32, block_ms: f32) -> (f32, f32) {
+        let c = &self.cfg;
+        if lin_db(trigger_peak) > c.threshold_db { self.hold_ms_left = DUCK_HOLD_MS; } else { self.hold_ms_left = (self.hold_ms_left - block_ms).max(0.0); }
+        let target = if self.hold_ms_left > 0.0 { db_lin(c.reduction_db.min(0.0)) } else { 1.0 };
+        let ms = if target < self.gain { c.attack_ms } else { c.release_ms };
+        let a = (-block_ms / ms.max(0.1)).exp();
+        let start = self.gain;
+        self.gain = target + (self.gain - target) * a;
+        (start, self.gain)
+    }
+}
+
+#[cfg(test)]
+mod duck_tests {
+    use super::*;
+    fn cfg() -> DuckCfg { DuckCfg { trigger: 0, threshold_db: -40.0, reduction_db: -12.0, attack_ms: 20.0, release_ms: 400.0 } }
+
+    #[test]
+    fn ducks_while_the_trigger_is_loud_and_recovers_after_a_hold() {
+        let mut d = Ducker::new(cfg());
+        let mut g = 1.0;
+        for _ in 0..400 { g = d.block(0.2, 5.0).1; } // 2 s of speech
+        assert!((lin_db(g) - (-12.0)).abs() < 0.3, "settles at the reduction, got {} dB", lin_db(g));
+        // speech stops: held for 250 ms, then released over ~400 ms
+        for _ in 0..40 { g = d.block(0.0, 5.0).1; } // 200 ms: still held
+        assert!(lin_db(g) < -11.0, "still ducked during the hold, got {}", lin_db(g));
+        for _ in 0..600 { g = d.block(0.0, 5.0).1; } // 3 s later
+        assert!(lin_db(g) > -0.2, "back to unity, got {}", lin_db(g));
+    }
+
+    #[test]
+    fn quiet_triggers_never_duck_and_attack_is_faster_than_release() {
+        let mut d = Ducker::new(cfg());
+        for _ in 0..200 { assert_eq!(d.block(0.001, 5.0).1, 1.0); } // -60 dB, below the -40 threshold
+        let mut a = Ducker::new(cfg());
+        let mut n_attack = 0;
+        while lin_db(a.block(0.5, 5.0).1) > -11.0 { n_attack += 1; if n_attack > 1000 { break; } }
+        let mut r = Ducker::new(cfg());
+        for _ in 0..300 { r.block(0.5, 5.0); }
+        for _ in 0..60 { r.block(0.0, 5.0); } // past the hold
+        let mut n_release = 0;
+        while lin_db(r.block(0.0, 5.0).1) < -1.0 { n_release += 1; if n_release > 2000 { break; } }
+        assert!(n_attack < n_release, "attack {n_attack} blocks, release {n_release} blocks");
+    }
+
+    #[test]
+    fn the_ramp_is_continuous_between_blocks() {
+        let mut d = Ducker::new(cfg());
+        let mut prev_end = 1.0;
+        for i in 0..100 { let (s, e) = d.block(if i % 10 < 5 { 0.3 } else { 0.0 }, 5.0); assert!((s - prev_end).abs() < 1e-6); prev_end = e; }
+    }
+}

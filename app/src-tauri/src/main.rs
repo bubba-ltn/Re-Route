@@ -326,6 +326,14 @@ fn reveal_file(path: String) -> Result<(), String> {
     std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Make a channel lower itself while another one is loud (`trigger` = None turns it off).
+#[tauri::command]
+fn set_duck(id: u32, trigger: Option<u32>, threshold: f32, reduction: f32, attack: f32, release: f32, state: State<EngineState>) -> Result<(), String> {
+    let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
+    let cfg = trigger.map(|t| reroute_engine::DuckCfg { trigger: t as usize, threshold_db: threshold, reduction_db: reduction, attack_ms: attack, release_ms: release });
+    engine.set_duck(id, cfg)
+}
+
 /// Create a channel: a virtual strip that mixes its members (apps, devices, other channels).
 #[tauri::command]
 fn create_channel(state: State<EngineState>) -> Result<u32, String> {
@@ -658,7 +666,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, set_duck, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

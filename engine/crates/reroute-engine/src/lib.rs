@@ -15,6 +15,8 @@ pub use record::{RecSummary, Recording};
 use record::RecTap;
 
 use reroute_core::{soft_clip, Mixer, MixerHandle, SinkId, SourceId, CHANNELS};
+pub use reroute_core::dsp::DuckCfg;
+use reroute_core::dsp::Ducker;
 pub use reroute_core::{Command, Effect, Meters};
 use reroute_wasapi::{find_pid_by_exe, spawn_capture, spawn_render, spawn_ticker, CaptureTarget, StreamHandle};
 pub use ring::RingStats;
@@ -84,7 +86,7 @@ fn snap(index: usize, s: &RingStats) -> RingSnapshot {
 
 /// Mixer-thread view of a channel.
 #[derive(Default, Clone)]
-struct ChanRt { members_in: Vec<usize>, members_ch: Vec<usize>, gain_t: f32, gain_cur: f32, mute: bool }
+struct ChanRt { members_in: Vec<usize>, members_ch: Vec<usize>, gain_t: f32, gain_cur: f32, mute: bool, duck: Option<Ducker> }
 
 struct Slots {
     inputs: Vec<Option<AdaptiveReader>>,
@@ -108,7 +110,7 @@ pub enum Side { Source, Sink }
 pub struct FxId(pub u32);
 
 #[derive(Default, Clone)]
-struct Chan { used: bool, members_in: Vec<usize>, members_ch: Vec<usize> }
+struct Chan { used: bool, members_in: Vec<usize>, members_ch: Vec<usize>, duck_trigger: Option<usize> }
 
 struct Inner {
     next_fx: u32,
@@ -196,6 +198,7 @@ impl Engine {
         let mut ch_out = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_CHANNELS];
         let mut outs = vec![vec![0.0f32; BLOCK * CHANNELS]; MAX_SINKS];
         let tick_meters = meters.clone();
+        let mut levels = vec![0.0f32; MAX_CHANNELS]; // each channel's peak last block: what a ducking channel listens to
         let tick_stats = Arc::new(TickStats::default());
         let ts = tick_stats.clone();
         let ticker = spawn_ticker(5_000, move |behind| {
@@ -228,16 +231,19 @@ impl Engine {
                 let raw = buf.iter().fold(0.0f32, |m, x| m.max(x.abs()));
                 tick_meters.push_source(c, raw * rt.gain_t);
                 let t = if rt.mute { 0.0 } else { rt.gain_t };
+                let (d0, d1) = match &mut rt.duck { Some(dk) => { let trig = dk.cfg.trigger; dk.block(levels[trig], BLOCK as f32 * 1000.0 / 48_000.0) } None => (1.0, 1.0) };
                 let mut g = rt.gain_cur;
-                for frame in buf.chunks_exact_mut(CHANNELS) {
+                for (i, frame) in buf.chunks_exact_mut(CHANNELS).enumerate() {
                     g += (t - g) * SMOOTH;
-                    for x in frame.iter_mut() { *x *= g; }
+                    let d = d0 + (d1 - d0) * (i as f32 / BLOCK as f32);
+                    for x in frame.iter_mut() { *x *= g * d; }
                 }
                 rt.gain_cur = g;
                 ch_out[c] = buf;
                 if let Some(t) = &mut s.rec_chan[c] { t.push(&ch_out[c]); }
             }
 
+            for &c in s.order.iter() { levels[c] = ch_out[c].iter().fold(0.0f32, |m, x| m.max(x.abs())); }
             mixer.process_n(BLOCK, &ch_out, &mut outs);
             for (k, buf) in outs.iter_mut().enumerate() {
                 for e in s.sink_fx[k].iter_mut().filter(|e| !e.bypass) { e.fx.process(buf); }
@@ -342,7 +348,10 @@ impl Engine {
     /// Open/close input streams to match what's reachable from connected channels.
     /// Returns inputs that couldn't open (typically an app that isn't running).
     fn refresh(&self, g: &mut Inner) -> Vec<usize> {
-        let active: Vec<usize> = g.xp.iter().map(|&(c, _)| c).collect();
+        let mut active: Vec<usize> = g.xp.iter().map(|&(c, _)| c).collect();
+        // A channel that another one ducks for has to run too (its inputs must be live) even with no cable of its own.
+        let triggers: Vec<usize> = active.iter().filter_map(|&c| g.chans[c].duck_trigger).collect();
+        active.extend(triggers);
         let mut needed = HashSet::new();
         for c in active { needed.extend(g.reachable_inputs(c)); }
         let running: Vec<usize> = g.in_streams.keys().copied().collect();
@@ -436,7 +445,8 @@ impl Engine {
         if ins.iter().any(|&i| i >= MAX_INPUTS || g.inputs[i].is_none()) { return Err("unknown input".into()); }
         if chs.iter().any(|&m| m >= MAX_CHANNELS || !g.chans[m].used) { return Err("unknown channel".into()); }
         if chs.iter().any(|&m| m == c || g.contains_channel(m, c)) { return Err("a channel can't contain itself".into()); }
-        let old = std::mem::replace(&mut g.chans[c], Chan { used: true, members_in: ins.clone(), members_ch: chs.clone() });
+        let duck_trigger = g.chans[c].duck_trigger;
+        let old = std::mem::replace(&mut g.chans[c], Chan { used: true, members_in: ins.clone(), members_ch: chs.clone(), duck_trigger });
         if let Err(e) = g.check_loops() { g.chans[c] = old; return Err(e); }
         {
             let mut s = self.slots.lock().unwrap();
@@ -448,6 +458,21 @@ impl Engine {
         Ok(())
     }
 
+    /// Make a channel lower itself while another channel is loud (or stop doing so with `None`).
+    pub fn set_duck(&self, id: u32, cfg: Option<DuckCfg>) -> Result<(), String> {
+        let mut g = self.inner.lock().unwrap();
+        let c = id as usize;
+        if c >= MAX_CHANNELS || !g.chans[c].used { return Err("unknown channel".into()); }
+        if let Some(cfg) = &cfg {
+            if cfg.trigger >= MAX_CHANNELS || !g.chans[cfg.trigger].used { return Err("unknown trigger channel".into()); }
+            if cfg.trigger == c { return Err("a channel can't duck for itself".into()); }
+        }
+        g.chans[c].duck_trigger = cfg.map(|c| c.trigger);
+        self.slots.lock().unwrap().chans[c].duck = cfg.map(Ducker::new);
+        self.refresh(&mut g);
+        Ok(())
+    }
+
     /// Free a channel. Its cables and effects should already be removed by the caller.
     pub fn remove_channel(&self, id: u32) {
         let mut g = self.inner.lock().unwrap();
@@ -455,11 +480,11 @@ impl Engine {
         if c >= MAX_CHANNELS || !g.chans[c].used { return; }
         g.xp.retain(|&(a, _)| a != c);
         g.chans[c] = Chan::default();
-        for ch in g.chans.iter_mut() { ch.members_ch.retain(|&m| m != c); }
+        for ch in g.chans.iter_mut() { ch.members_ch.retain(|&m| m != c); if ch.duck_trigger == Some(c) { ch.duck_trigger = None; } }
         {
             let mut s = self.slots.lock().unwrap();
             s.chans[c] = ChanRt { gain_t: 1.0, gain_cur: 1.0, ..Default::default() };
-            for (i, ch) in g.chans.iter().enumerate() { s.chans[i].members_ch = ch.members_ch.clone(); }
+            for (i, ch) in g.chans.iter().enumerate() { s.chans[i].members_ch = ch.members_ch.clone(); if ch.duck_trigger.is_none() { s.chans[i].duck = None; } }
             self.rebuild_order(&g, &mut s);
         }
         self.refresh(&mut g);

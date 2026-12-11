@@ -2,6 +2,42 @@ import { useState } from "react";
 import { addFx, inTauri, listPlugins, openFxEditor, PluginInfo, removeFx, setFxBypass, setFxParam } from "../engine";
 import { addBuiltin, addVoiceChain, BUILTIN_FX } from "../actions";
 import { FxSlot, useStore } from "../store";
+import { DEFAULT_DUCK, setDuck, useDuck } from "../ducking";
+
+/** "Duck for": this channel lowers itself while another channel (usually the mic) is loud. */
+function DuckSection({ id }: { id: number }) {
+  const sources = useStore(s => s.sources);
+  const me = sources.find(n => n.id === id);
+  const c = useDuck(s => (me ? s.cfg[me.uid] : undefined));
+  if (!me) return null;
+  const others = sources.filter(n => n.uid !== me.uid);
+  const row = (label: string, key: "threshold" | "reduction" | "attack" | "release", min: number, max: number, unit: string, flip = false) => {
+    const v = c?.[key] ?? DEFAULT_DUCK[key];
+    return (
+      <label key={key}><span>{label}</span>
+        <input type="range" min={min} max={max} step={key === "attack" || key === "release" ? 5 : 1} value={flip ? -v : v} onChange={e => setDuck(me.uid, { [key]: flip ? -+e.target.value : +e.target.value })} />
+        <em>{flip ? -v : v} {unit}</em>
+      </label>
+    );
+  };
+  return (
+    <div className="duck">
+      <label className="duckpick">Lower this channel when
+        <select value={c?.trigger ?? ""} onChange={e => setDuck(me.uid, { trigger: e.target.value || null })}>
+          <option value="">(ducking off)</option>
+          {others.map(n => <option key={n.uid} value={n.uid}>{n.name}</option>)}
+        </select> is loud
+      </label>
+      {c && <div className="fxparams">
+        {row("Starts at", "threshold", -60, 0, "dB")}
+        {row("Lower by", "reduction", 0, 30, "dB", true)}
+        {row("Attack", "attack", 5, 200, "ms")}
+        {row("Release", "release", 50, 2000, "ms")}
+        <span className="mnote">The other channel has to be connected to an output so it is live.</span>
+      </div>}
+    </div>
+  );
+}
 
 const fmt = (v: number, unit: string) => `${Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10}${unit === "%" || unit === ":1" ? "" : " "}${unit}`;
 
@@ -63,6 +99,7 @@ export function FxPanel({ side, index }: { side: "source" | "sink"; index: numbe
           {f.builtin && open === f.id && <Settings k={k} slot={f} />}
         </div>
       ))}
+      {side === "source" && <DuckSection id={index} />}
       <button className="addfx" onClick={toggleMenu}>+ FX</button>
       {menu && (
         <div className="menu fxmenu">

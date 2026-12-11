@@ -8,6 +8,7 @@ import { startWinLink } from "./winlink";
 import { Scene, useScenes } from "./scenes";
 import { Hotkey, startHotkeys, useHotkeys } from "./hotkeys";
 import { AppPolicy, startAppWatch, useAppWatch } from "./appwatch";
+import { DuckSetting, pushAllDuck, useDuck } from "./ducking";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system"; key: string; name: string }
@@ -22,7 +23,7 @@ interface Layout {
   driverBound?: boolean;
   /** VB-Audio cables have been attached once (one output per cable). */
   vbBound?: boolean;
-  channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean; fx?: SavedFx[] }[];
+  channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean; fx?: SavedFx[]; duck?: DuckSetting }[];
   mixes: { uid: string; name: string; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null; gain: number; mute: boolean; fx?: SavedFx[] }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
   /** Which output is monitored, and on which device. */
@@ -48,7 +49,7 @@ function snapshot(defaultsAdded: boolean): Layout {
   const chUid = new Map<number, string>(), mixUid = new Map<number, string>();
   for (const n of st.sources) {
     const members = (n.members ?? []).map(m => (m.type === "input" ? { type: "input" as const, kind: m.kind, key: m.key, name: m.name } : { type: "channel" as const, uid: m.uid }));
-    L.channels.push({ uid: n.uid, name: n.name, members, gain: st.srcGain[n.id] ?? 0, mute: !!st.srcMute[n.id], fx: savedFx(`source:${n.id}`) });
+    L.channels.push({ uid: n.uid, name: n.name, members, gain: st.srcGain[n.id] ?? 0, mute: !!st.srcMute[n.id], fx: savedFx(`source:${n.id}`), duck: useDuck.getState().cfg[n.uid] });
     chUid.set(n.id, n.uid);
   }
   for (const n of st.sinks) {
@@ -127,6 +128,8 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         if (c.mute) st.setSrcMute(n.id, true);
         for (const f of c.fx ?? []) await addBuiltin("source", n.id, f.kind, f.settings, f.bypass).catch(e => useStore.setState({ error: String(e) }));
       }
+      // 1b. ducking needs every channel to exist
+      useDuck.getState().set(Object.fromEntries(L.channels.flatMap(c => (c.duck ? [[c.uid, c.duck] as const] : []))));
       // 2. now wire up members (inputs, nested channels)
       for (const c of L.channels) {
         const id = byUid.get(c.uid)!;
@@ -153,6 +156,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         if (c.mute) st.toggleXpMute(s, k);
       }
       syncMonitor();
+      await pushAllDuck();
       if (L.scenes) useScenes.getState().set({ scenes: L.scenes });
       if (L.hotkeys) useHotkeys.getState().set({ hotkeys: L.hotkeys });
       if (L.apps) useAppWatch.getState().set({ policy: L.apps.policy, ignored: L.apps.ignored });
@@ -215,6 +219,7 @@ export function startAutosave(): () => void {
   const unsubScenes = useScenes.subscribe((s, prev) => { if (s.scenes !== prev.scenes) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubHotkeys = useHotkeys.subscribe((s, prev) => { if (s.hotkeys !== prev.hotkeys) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubApps = useAppWatch.subscribe((s, prev) => { if (s.policy !== prev.policy || s.ignored !== prev.ignored) { clearTimeout(timer); timer = setTimeout(write, 500); } });
+  const unsubDuck = useDuck.subscribe((s, prev) => { if (s.cfg !== prev.cfg) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubMidi = useMidi.subscribe((s, prev) => { if (s.maps !== prev.maps || s.port !== prev.port) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
@@ -223,5 +228,5 @@ export function startAutosave(): () => void {
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });
-  return () => { unsub(); unsubMidi(); unsubScenes(); unsubHotkeys(); unsubApps(); clearTimeout(timer); };
+  return () => { unsub(); unsubMidi(); unsubScenes(); unsubHotkeys(); unsubApps(); unsubDuck(); clearTimeout(timer); };
 }

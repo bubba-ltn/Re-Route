@@ -194,3 +194,6 @@ main { background: #1a1b1f; }
 .recnow { color: #f87171; font-weight: 600; }
 .rowhead { grid-template-columns: 36px minmax(80px, 1fr) auto 140px auto auto; }
 .colhead { grid-template-columns: 40px minmax(0, 1fr) auto auto auto; }
+
+.duck { margin: 4px 0; font-size: 12px; color: #9ca3af; }
+.duckpick select { margin: 0 4px; background: #14151a; border: 1px solid #3b4254; color: #e5e7eb; border-radius: 4px; padding: 2px 4px; font-size: 12px; }
