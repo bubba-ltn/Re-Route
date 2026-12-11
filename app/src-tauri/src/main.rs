@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
@@ -292,6 +292,50 @@ fn app_output_set(exe: String, endpoint: Option<String>) -> Result<(), String> {
     let a = list_app_sessions()?.into_iter().find(|a| a.exe.eq_ignore_ascii_case(&exe)).ok_or("that app has no audio session right now")?;
     for pid in &a.pids { set_app_output(*pid, endpoint.as_deref())?; }
     Ok(())
+}
+
+/// What the tray's right-click menu shows (the UI sends it whenever something changes).
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TrayModel {
+    #[serde(default)] all_muted: bool,
+    #[serde(default)] scenes: Vec<TrayItem>,
+    #[serde(default)] outputs: Vec<TrayItem>,
+    #[serde(default)] channels: Vec<TrayItem>,
+    #[serde(default)] sounds_playing: bool,
+}
+#[derive(Deserialize)]
+struct TrayItem { id: String, name: String, #[serde(default)] on: bool }
+
+fn build_tray_menu(app: &AppHandle, m: &TrayModel) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::new(app)?;
+    menu.append(&MenuItem::with_id(app, "show", "Show Re-Route", true, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&CheckMenuItem::with_id(app, "muteall", "Mute all outputs", true, m.all_muted, None::<&str>)?)?;
+    let sub = |title: &str, prefix: &str, items: &[TrayItem]| -> tauri::Result<()> {
+        if items.is_empty() { return Ok(()); }
+        let s = Submenu::new(app, title, true)?;
+        for it in items {
+            let id = format!("{prefix}:{}", it.id);
+            s.append(&CheckMenuItem::with_id(app, id, &it.name, true, it.on, None::<&str>)?)?; // checked = active scene / muted
+        }
+        menu.append(&s)
+    };
+    sub("Scenes", "scene", &m.scenes)?;
+    sub("Mute output", "out", &m.outputs)?;
+    sub("Mute channel", "ch", &m.channels)?;
+    if m.sounds_playing { menu.append(&MenuItem::with_id(app, "stopsounds", "Stop all sounds", true, None::<&str>)?)?; }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit Re-Route", true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+/// Rebuild the tray menu from what the UI currently shows.
+#[tauri::command]
+fn set_tray_menu(app: AppHandle, model: TrayModel) -> Result<(), String> {
+    let tray = app.tray_by_id("main").ok_or("no tray icon")?;
+    let menu = build_tray_menu(&app, &model).map_err(|e| e.to_string())?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -689,14 +733,14 @@ fn main() {
             let show = MenuItem::with_id(app, "show", "Show Re-Route", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Re-Route", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
-            let mut tray = TrayIconBuilder::new()
+            let mut tray = TrayIconBuilder::with_id("main")
                 .tooltip("Re-Route")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "show" => show_main(app),
                     "quit" => app.exit(0),
-                    _ => {}
+                    other => { let _ = app.emit("tray-action", other.to_string()); } // muteall, scene:…, out:…, ch:…, stopsounds: the UI does the work
                 })
                 .on_tray_icon_event(|tray, ev| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
@@ -717,7 +761,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, load_sound, play_sound, stop_sound, stop_all_sounds, playing_sounds, forget_sound, set_duck, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, set_tray_menu, load_sound, play_sound, stop_sound, stop_all_sounds, playing_sounds, forget_sound, set_duck, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
         .run(tauri::generate_context!())
         .expect("error running Re-Route");
 }

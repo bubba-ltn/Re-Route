@@ -10,6 +10,7 @@ import { Hotkey, startHotkeys, useHotkeys } from "./hotkeys";
 import { AppPolicy, startAppWatch, useAppWatch } from "./appwatch";
 import { DuckSetting, pushAllDuck, useDuck } from "./ducking";
 import { Pad, useBoard } from "./board";
+import { startTray } from "./tray";
 
 /** What gets saved: stable uids (not engine ids, which change each launch), members, levels and cables. */
 interface SavedMember { type: "input"; kind: "app" | "mic" | "system" | "board"; key: string; name: string }
@@ -221,6 +222,7 @@ export function startAutosave(): () => void {
   void startWinLink();
   void startHotkeys();
   startAppWatch();
+  void startTray();
   const unsubScenes = useScenes.subscribe((s, prev) => { if (s.scenes !== prev.scenes) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubHotkeys = useHotkeys.subscribe((s, prev) => { if (s.hotkeys !== prev.hotkeys) { clearTimeout(timer); timer = setTimeout(write, 500); } });
   const unsubApps = useAppWatch.subscribe((s, prev) => { if (s.policy !== prev.policy || s.ignored !== prev.ignored) { clearTimeout(timer); timer = setTimeout(write, 500); } });
