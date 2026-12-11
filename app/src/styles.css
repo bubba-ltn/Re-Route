@@ -353,3 +353,11 @@ header .scenebtn.on { color: var(--pu); }
 .rowhead, .colhead, .wl-grid > .cell, .nm, .spk, .vbar, .sl span, .cell .spk { transition: opacity 250ms ease, color 250ms ease, border-color 250ms ease, background-color 250ms ease; }
 .avatar { transition: background-color 250ms ease, box-shadow 250ms ease; }
 .vbar input[type=range]::-webkit-slider-thumb { transition: background-color 250ms ease, box-shadow 250ms ease; }
+
+/* the add-channel tile: always exactly one empty tile after the channels, same behaviour as the soundboard's empty tiles */
+.wl-grid > .addrow { grid-column: 1; height: 62px; min-height: 62px; margin: 12px 18px 0 0; padding: 0; position: relative; border: 1px dashed #23262c; border-radius: 4px; background: transparent; font-size: 0; color: #3d4048; cursor: pointer; transition: border-color 120ms; }
+.wl-grid > .addrow:hover { border-style: dashed; border-color: #4a4f5a; background: transparent; }
+.wl-grid > .addrow::before { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: #2a2d33; transition: opacity 120ms; }
+.wl-grid > .addrow::after { content: "+"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; font-weight: 300; color: #e8e6e1; opacity: 0; transition: opacity 120ms; }
+.wl-grid > .addrow:hover::before, .wl-grid > .addrow:focus-visible::before { opacity: 0; }
+.wl-grid > .addrow:hover::after, .wl-grid > .addrow:focus-visible::after { opacity: 1; }

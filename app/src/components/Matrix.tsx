@@ -79,7 +79,7 @@ export function Matrix() {
         {s.sources.map(src => (
           <Row key={src.id} src={src} fxOpen={fxOpen} setFxOpen={setFxOpen} openMembers={() => setDialog({ t: "members", id: src.id })} />
         ))}
-        <button className="addrow" onClick={() => setDialog({ t: "channel" })}>＋ Create virtual channel</button>
+        <button className="addrow" title="Create virtual channel" aria-label="Create virtual channel" onClick={() => setDialog({ t: "channel" })} />
       </div>
       <h2 className="wl-sec">Soundboard</h2>
       <Soundboard />
