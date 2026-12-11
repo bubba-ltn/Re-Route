@@ -369,7 +369,7 @@ fn stop_recording(side: String, index: usize, state: State<EngineState>) -> Resu
 /// Show a file in Explorer.
 #[tauri::command]
 fn reveal_file(path: String) -> Result<(), String> {
-    std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn().map(|_| ()).map_err(|e| e.to_string())
+    { use std::os::windows::process::CommandExt; std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.replace('/', "\\"))).spawn() }.map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Decode (or fetch from the cache) a sound file. Sounds are kept in memory, so they're limited to 5 minutes.
