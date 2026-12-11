@@ -369,3 +369,13 @@ header .scenebtn.on { color: var(--pu); }
 .padglyph { display: inline-block; width: 14px; text-align: center; }
 .padbtn { height: 40px; line-height: 20px; }
 .pad { min-height: 94px; }
+
+/* one stroke colour and weight for every solid line in the matrix: channel rows, output headers, crossings, header and section rules */
+:root { --stroke: #1f2227; }
+header { border-bottom-color: var(--stroke); }
+.colhead { border-left: 1px solid var(--stroke); }
+.rowhead { border-bottom: 1px solid var(--stroke); margin-bottom: -1px; }
+.wl-grid > .cell, .wl-grid > .cell.on, .wl-grid > .cell.on.muted, .wl-grid > .cell.on.waiting, .wl-grid > .cell.on.own, .wl-grid > .cell.empty { border-color: var(--stroke); }
+.addcol { border-left: 1px solid var(--stroke); }
+.wl-sec { border-bottom-color: var(--stroke); }
+.unrow { border-bottom-color: var(--stroke); }
