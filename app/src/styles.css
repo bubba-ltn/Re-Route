@@ -339,3 +339,17 @@ header .scenebtn.on { color: var(--pu); }
   border: 1px solid #1f2227; margin: 0 -1px -1px 0; border-radius: 0;
 }
 .wl-grid > .cell.empty:hover { border-color: #3b4254; z-index: 1; }
+
+/* empty soundboard tiles: a dot in the middle that becomes a plus on hover, like the matrix crossings */
+.pad.empty::before { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: #2a2d33; transition: opacity 120ms; }
+.pad.empty:hover::before, .pad.empty:focus-visible::before { opacity: 0; }
+/* pad sliders in the same thin style as the matrix */
+.padrow input[type=range] { -webkit-appearance: none; appearance: none; height: 16px; background: transparent; margin: 0; }
+.padrow input[type=range]::-webkit-slider-runnable-track { height: 1px; background: #2a2d33; }
+.padrow input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 2px; height: 10px; margin-top: -4.5px; border-radius: 1px; background: #a3a6ad; }
+.padrow { font-family: var(--mono); }
+.padrow label { font-family: var(--sans); }
+/* muting and unmuting fades over 250ms */
+.rowhead, .colhead, .wl-grid > .cell, .nm, .spk, .vbar, .sl span, .cell .spk { transition: opacity 250ms ease, color 250ms ease, border-color 250ms ease, background-color 250ms ease; }
+.avatar { transition: background-color 250ms ease, box-shadow 250ms ease; }
+.vbar input[type=range]::-webkit-slider-thumb { transition: background-color 250ms ease, box-shadow 250ms ease; }
