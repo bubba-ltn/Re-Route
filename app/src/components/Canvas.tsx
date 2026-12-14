@@ -18,8 +18,14 @@ const COVER: React.CSSProperties = { left: 0, top: 0, right: "auto", bottom: "au
 
 function PortNode({ data }: NodeProps<RFNode<PortData>>) {
   const level = useStore(s => (data.side === "src" ? s.srcMeter[data.id] : data.side === "sink" ? s.sinkMeter[data.id] : 0) ?? 0);
+  // A monitor glows while it is being fed signal: it is one of the monitored output's devices and that output is audible.
+  const hearing = useStore(s => {
+    if (data.side !== "mon" || !s.monitor.target || !s.monitor.devices.some(d => d.id === data.device?.id)) return false;
+    const k = s.sinks.find(n => n.uid === s.monitor.target);
+    return !!k && !s.sinkMute[k.id] && (s.sinkMeter[k.id] ?? 0) > 0.01;
+  });
   return (
-    <div className={`port ${data.side} ${data.kind}`}>
+    <div className={`port ${data.side} ${data.kind}${hearing ? " live" : ""}`}>
       <div className="pname">{data.name}</div>
       {data.sub && <div className="psub">{data.sub}</div>}
       {data.side !== "mon" && <Meter level={level} />}
