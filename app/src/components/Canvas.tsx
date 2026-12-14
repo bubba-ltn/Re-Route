@@ -7,7 +7,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Device, key, useStore } from "../store";
 import { Meter } from "./Meter";
-import { setMonitor } from "../actions";
+import { addMonitorDevice, removeMonitorDevice } from "../actions";
 import { inTauri, listCatalog } from "../engine";
 
 type PortData = { side: "src" | "sink" | "mon"; id: number; name: string; kind: string; sub?: string; device?: Device };
@@ -51,7 +51,7 @@ function CableEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, tar
   );
 }
 
-/** An output routed to a monitor device (headphones). Only one output can be monitored at a time. */
+/** An output routed to a monitor device (headphones). One output can feed several monitors; only one output is monitored at a time. */
 function MonitorEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }: EdgeProps) {
   const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
   return <BaseEdge id={id} path={path} interactionWidth={24} style={{ stroke: "#ff2bd6", strokeWidth: 2, strokeDasharray: "6 4" }} />;
@@ -67,9 +67,9 @@ function Inner() {
   // Monitor devices: the physical outputs (not the virtual cables), plus the one currently in use.
   const monitors = useMemo(() => {
     const list = renders.filter(d => !isVirtual(d.name));
-    if (monitor.device && !list.some(d => d.id === monitor.device!.id)) list.push(monitor.device);
+    for (const d of monitor.devices) if (!list.some(x => x.id === d.id)) list.push(d);
     return list;
-  }, [renders, monitor.device]);
+  }, [renders, monitor.devices]);
 
   const nodes = useMemo<RFNode<PortData>[]>(() => [
     ...sources.map((n, i) => ({ id: `s${n.id}`, type: "port", position: { x: 40, y: 20 + i * 64 }, draggable: false, data: { side: "src" as const, id: n.id, name: n.name, kind: n.kind } })),
@@ -82,9 +82,9 @@ function Inner() {
       return { id: `e${k}`, source: `s${s}`, sourceHandle: "out", target: `k${t}`, targetHandle: "in", type: "cable", data: { s, k: t } };
     });
     const sink = monitor.target ? sinks.find(n => n.uid === monitor.target) : undefined;
-    if (sink && monitor.device) cables.push({ id: "emon", source: `k${sink.id}`, sourceHandle: "out", target: `m${monitor.device.id}`, targetHandle: "in", type: "monitor" });
+    if (sink) for (const d of monitor.devices) cables.push({ id: `emon${d.id}`, source: `k${sink.id}`, sourceHandle: "out", target: `m${d.id}`, targetHandle: "in", type: "monitor", data: { dev: d } });
     return cables;
-  }, [xp, sinks, monitor.target, monitor.device]);
+  }, [xp, sinks, monitor.target, monitor.devices]);
 
   const rf = useReactFlow();
   const count = sources.length + sinks.length + monitors.length;
@@ -100,11 +100,11 @@ function Inner() {
     if (km) {
       const sink = sinks.find(n => n.id === +km[0].slice(1));
       const dev = monitors.find(d => `m${d.id}` === km[1]);
-      if (sink && dev) setMonitor(sink.uid, dev).catch(e => useStore.setState({ error: String(e) }));
+      if (sink && dev) addMonitorDevice(sink.uid, dev).catch(e => useStore.setState({ error: String(e) }));
     }
   };
   const detach = (e: Edge) => {
-    if (e.type === "monitor") void setMonitor(null);
+    if (e.type === "monitor") void removeMonitorDevice((e.data as any).dev);
     else disconnect((e.data as any).s, (e.data as any).k);
   };
   return (

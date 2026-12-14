@@ -3,7 +3,7 @@ import { appOutputGet, appOutputSet, AppInfo, Catalog, listApps, listCatalog } f
 import { findVbCables } from "../cables";
 import { dbToPct, pctToDb } from "../levels";
 import { describeControl, midiPorts, openMidi, useMidi } from "../midi";
-import { nameVbCable, addDefaultChannels, changeMixDevices, eligibleChannels, newChannel, newMix, setMembers, setMonitor, toggleMixDevice } from "../actions";
+import { nameVbCable, addDefaultChannels, changeMixDevices, eligibleChannels, newChannel, newMix, setMembers, setMonitor, addMonitorDevice, removeMonitorDevice, toggleMixDevice } from "../actions";
 import { Member, useStore } from "../store";
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -185,6 +185,7 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
   const gain = st.sinkGain[id] ?? 0;
   const monitored = st.monitor.target === node.uid;
   const monitoredOther = st.monitor.target && !monitored ? st.sinks.find(n => n.uid === st.monitor.target)?.name : null;
+  const onMon = (d: { id: string }) => monitored && st.monitor.devices.some(x => x.id === d.id);
   const fail = (e: unknown) => setErr(String(e));
   const devs = node.devices ?? [];
   const has = (d: { id: string }) => devs.some(x => x.id === d.id);
@@ -218,13 +219,13 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
       )}
       {tab === "mon" && (
         <>
-          <h4>Monitor <small>only one output is monitored at a time</small></h4>
+          <h4>Monitor <small>pick as many devices as you like; only one output is monitored at a time</small></h4>
           <button className="mitem" disabled={!monitored} onClick={() => setMonitor(null).catch(fail)}>{monitored ? "◌ Stop monitoring this output" : "◌ Not monitored"}</button>
           {monitoredOther && <p className="mnote">Currently monitoring <b>{monitoredOther}</b>. Choosing a device below moves monitoring here.</p>}
           <h4>Listen on</h4>
           {cat?.renders.map(d => (
-            <button key={d.id} className="mitem" disabled={monitored && st.monitor.device?.id === d.id} onClick={() => setMonitor(node.uid, d).catch(fail)}>
-              🎧 {d.name}{monitored && st.monitor.device?.id === d.id && <em> monitoring</em>}
+            <button key={d.id} className={`mitem${onMon(d) ? " sel" : ""}`} onClick={() => (onMon(d) ? removeMonitorDevice(d) : addMonitorDevice(node.uid, d)).catch(fail)}>
+              {onMon(d) ? "☑" : "☐"} 🎧 {d.name}
             </button>
           ))}
         </>

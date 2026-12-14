@@ -148,28 +148,43 @@ export function syncMonitor() {
   if (!!st.sinkMute[id] !== m) st.setSinkMute(id, m);
 }
 
-/** Monitor `target` (an output's uid) on `device`; null target = stop monitoring. Only one output is monitored at a time. */
-export async function setMonitor(target: string | null, device?: Device | null) {
+/** Monitor `target` (an output's uid) on its monitor devices; null target = stop monitoring (the devices are remembered). Only one output is monitored at a time. */
+export async function setMonitor(target: string | null, devices?: Device[]) {
   const st = useStore.getState();
-  const dev = device === undefined ? st.monitor.device : device;
+  const devs = devices ?? st.monitor.devices;
   let id = st.monitor.id;
-  if (target === null || !dev) {
+  if (target === null || devs.length === 0) {
     if (id !== null) {
       for (const kk of Object.keys(st.xp)) { const [s, k] = kk.split(":").map(Number); if (k === id) st.disconnect(s, id); }
-      st.setMonitorState({ target: null, id: null, device: dev ?? null });
+      st.setMonitorState({ target: null, id: null, devices: devs });
       if (inTauri) await removeMix(id).catch(() => {});
-    } else st.setMonitorState({ target: null, device: dev ?? null });
+    } else st.setMonitorState({ target: null, devices: devs });
     return;
   }
+  const same = st.monitor.devices.length === devs.length && st.monitor.devices.every(d => devs.some(x => x.id === d.id));
   if (id === null) {
     id = inTauri ? await createMix(null) : demoId++;
-    if (inTauri) await setMixDevices(id, [dev.id]);
-    st.setMonitorState({ target, device: dev, id });
+    if (inTauri) await setMixDevices(id, devs.map(d => d.id));
+    st.setMonitorState({ target, devices: devs, id });
   } else {
-    if (st.monitor.device?.id !== dev.id && inTauri) await setMixDevices(id, [dev.id]);
-    st.setMonitorState({ target, device: dev });
+    if (!same && inTauri) await setMixDevices(id, devs.map(d => d.id));
+    st.setMonitorState({ target, devices: devs });
   }
   syncMonitor();
+}
+
+/** Also play `target` on `device`. If another output was being monitored, monitoring moves to `target` with just this device. */
+export async function addMonitorDevice(target: string, device: Device) {
+  const st = useStore.getState().monitor;
+  const cur = st.target === target ? st.devices : [];
+  if (cur.some(d => d.id === device.id)) return;
+  await setMonitor(target, [...cur, device]);
+}
+
+/** Stop playing the monitored output on `device`; monitoring stops when none are left. */
+export async function removeMonitorDevice(device: Device) {
+  const rest = useStore.getState().monitor.devices.filter(d => d.id !== device.id);
+  await setMonitor(rest.length ? useStore.getState().monitor.target : null, rest);
 }
 
 /** Add any of the default channels (System, Browser, Stream, Music, Game, AUX) that aren't there yet. */

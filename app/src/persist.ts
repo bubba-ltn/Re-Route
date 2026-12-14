@@ -29,7 +29,7 @@ interface Layout {
   mixes: { uid: string; name: string; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null; gain: number; mute: boolean; fx?: SavedFx[] }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
   /** Which output is monitored, and on which device. */
-  monitor?: { target: string | null; device: { id: string; name: string } | null };
+  monitor?: { target: string | null; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null };
   /** MIDI controller: the input being listened to and which control drives which volume/mute. */
   midi?: { port: string | null; maps: MidiMap[] };
   /** Saved mixes you can recall. */
@@ -65,7 +65,7 @@ function snapshot(defaultsAdded: boolean): Layout {
     const ch = chUid.get(s), mix = mixUid.get(k);
     if (ch && mix) L.cables.push({ ch, mix, db, mute: !!st.xpMute[kk] });
   }
-  L.monitor = { target: st.monitor.target, device: st.monitor.device };
+  L.monitor = { target: st.monitor.target, devices: st.monitor.devices };
   L.midi = { port: useMidi.getState().port, maps: useMidi.getState().maps };
   L.scenes = useScenes.getState().scenes;
   L.hotkeys = useHotkeys.getState().hotkeys;
@@ -151,8 +151,10 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         for (const f of m.fx ?? []) await addBuiltin("sink", n.id, f.kind, f.settings, f.bypass).catch(e => useStore.setState({ error: String(e) }));
       }
       // 3b. the monitor (headphones) output, if its device is present
-      if (L.monitor?.target && L.monitor.device && ren.has(L.monitor.device.id)) await setMonitor(L.monitor.target, L.monitor.device).catch(() => {});
-      else if (L.monitor?.device) useStore.getState().setMonitorState({ device: L.monitor.device });
+      const monDevs = L.monitor ? (L.monitor.devices ?? (L.monitor.device ? [L.monitor.device] : [])) : [];
+      const monHere = monDevs.filter(d => ren.has(d.id));
+      if (L.monitor?.target && monHere.length) await setMonitor(L.monitor.target, monHere).catch(() => {});
+      else if (monDevs.length) useStore.getState().setMonitorState({ devices: monDevs });
       // 4. cables
       for (const c of L.cables) {
         const s = byUid.get(c.ch), k = mixByUid.get(c.mix);
@@ -232,7 +234,7 @@ export function startAutosave(): () => void {
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
     if (s.sources === prev.sources && s.sinks === prev.sinks && s.xp === prev.xp && s.xpMute === prev.xpMute &&
-        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute && s.fx === prev.fx && s.monitor.target === prev.monitor.target && s.monitor.device === prev.monitor.device) return;
+        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute && s.fx === prev.fx && s.monitor.target === prev.monitor.target && s.monitor.devices === prev.monitor.devices) return;
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });

@@ -21,7 +21,7 @@ export function snapshot() {
       const ch = st.sources.find(n => n.id === s), out = st.sinks.find(n => n.id === t);
       return ch && out ? [{ channel: ch.uid, output: out.uid, volume: pct(db), mute: !!st.xpMute[k] }] : [];
     }),
-    monitor: { output: st.monitor.target, device: st.monitor.device?.name ?? null },
+    monitor: { output: st.monitor.target, device: st.monitor.devices[0]?.name ?? null, devices: st.monitor.devices.map(d => d.name) },
     sounds: useBoard.getState().pads.map(s => ({ id: s.id, name: s.name })),
     scenes: useScenes.getState().scenes.map(s => ({ id: s.id, name: s.name, active: useScenes.getState().active === s.id })),
   };
@@ -60,7 +60,7 @@ export async function handleApi(method: string, p: any): Promise<unknown> {
     // output: name/uid to monitor, or null to stop. The monitor device is chosen in the app (Output dialog → Monitor).
     if (p?.output == null) { await setMonitor(null); return snapshot(); }
     const n = find("sink", { uid: p.output, name: p.output });
-    if (!st.monitor.device) throw new Error("no monitor device chosen yet (Output dialog → Monitor)");
+    if (!st.monitor.devices.length) throw new Error("no monitor device chosen yet (Output dialog → Monitor)");
     await setMonitor(n.uid);
     return snapshot();
   }
