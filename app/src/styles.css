@@ -325,7 +325,7 @@ header .scenebtn.on { color: var(--pu); }
 .unh { margin: 32px 0 4px; font-size: 12px; font-weight: 500; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
 /* canvas nodes in the new look; the monitor column */
 .port { background: #101115; border-color: #23262c; border-radius: 6px; position: relative; cursor: crosshair; }
-.port.mon { border-color: #ff2bd6; width: 190px; }
+.port.mon { border-color: #a45cff; width: 190px; }
 .port.src { border-color: #22e5f5; }
 .port.sink, .port.mix { border-color: #ff2bd6; }
 .psub { font-size: 10px; color: var(--dim); margin-bottom: 4px; }
