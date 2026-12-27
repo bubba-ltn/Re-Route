@@ -4,6 +4,7 @@ import { Modal } from "./AddDialogs";
 import { HotkeysEditor } from "./HotkeysEditor";
 import { useAppWatch } from "../appwatch";
 import { useStore } from "../store";
+import { installUpdate } from "./RecBar";
 
 /** What to do when an app that isn't in any channel starts playing. */
 function NewAppsSetting() {
@@ -25,6 +26,8 @@ function NewAppsSetting() {
   );
 }
 
+type Update = { version: string } & Parameters<typeof installUpdate>[0];
+
 /** App settings. For now: start Re-Route when you sign in to Windows (on by default). */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [start, setStart] = useState<boolean | null>(null);
@@ -32,23 +35,21 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const call = async <T,>(cmd: string, args?: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
   useEffect(() => { if (inTauri) call<boolean>("autostart_get").then(setStart).catch(e => setErr(String(e))); }, []);
   const [version, setVersion] = useState("");
-  const [upd, setUpd] = useState<{ state: "idle" | "checking" | "none" | "found" | "installing" | "error"; update?: { version: string; downloadAndInstall: () => Promise<void> }; msg?: string }>({ state: "idle" });
+  const [upd, setUpd] = useState<{ state: "idle" | "checking" | "none" | "found" | "installing" | "error"; update?: Update; msg?: string }>({ state: "idle" });
   useEffect(() => { if (inTauri) import("@tauri-apps/api/app").then(a => a.getVersion()).then(setVersion).catch(() => {}); }, []);
   const checkUpdates = async () => {
     setUpd({ state: "checking" });
     try {
       const { check } = await import("@tauri-apps/plugin-updater");
       const u = await check();
-      setUpd(u ? { state: "found", update: u as unknown as { version: string; downloadAndInstall: () => Promise<void> } } : { state: "none" });
+      setUpd(u ? { state: "found", update: u as unknown as Update } : { state: "none" });
     } catch (e) { setUpd({ state: "error", msg: String(e) }); }
   };
   const install = async () => {
     const update = upd.update; if (!update) return;
     setUpd({ state: "installing", update });
     try {
-      await update.downloadAndInstall();
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
+      await installUpdate(update);
     } catch (e) { setUpd({ state: "error", msg: String(e) }); }
   };
   const toggle = async (on: boolean) => {

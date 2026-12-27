@@ -36,6 +36,12 @@ export const DEFAULT_CHANNELS = ["System", "Browser", "Stream", "Music", "Game",
 
 let demoId = 100;
 
+/** Point an engine output at devices; the choice stands even if one won't open yet (that is shown, and retried). */
+async function playTo(id: number, deviceIds: string[]) {
+  const warning = await setMixDevices(id, deviceIds);
+  if (warning) useStore.setState({ error: warning });
+}
+
 /** Push a channel's member list to the engine (creating capture inputs as needed). */
 export async function syncMembers(id: number): Promise<void> {
   const st = useStore.getState();
@@ -78,7 +84,7 @@ export async function setMembers(id: number, members: Member[]) {
 export async function newMix(name: string, devices: Device[] = [], uid: string = uuid(), missing: string[] = []): Promise<Node> {
   const live = devices.filter(d => !missing.includes(d.id));
   const id = inTauri ? await createMix(null) : demoId++;
-  if (inTauri && live.length) await setMixDevices(id, live.map(d => d.id));
+  if (inTauri && live.length) await playTo(id, live.map(d => d.id));
   const node: Node = { id, uid, name, kind: "mix", devices, missing };
   useStore.getState().addSink(node);
   useStore.getState().setSinkGain(id, pctToDb(DEFAULT_CHANNEL_PCT)); // new outputs start at 80% (restoring a layout overrides this)
@@ -90,22 +96,46 @@ export async function changeMixDevices(id: number, devices: Device[]) {
   const node = useStore.getState().sinks.find(n => n.id === id);
   const missing = (node?.missing ?? []).filter(m => devices.some(d => d.id === m));
   const live = devices.filter(d => !missing.includes(d.id));
-  if (inTauri) await setMixDevices(id, live.map(d => d.id));
+  if (inTauri) await playTo(id, live.map(d => d.id));
   useStore.getState().patchNode("sink", id, { devices, missing });
 }
 
-/** Outputs remember devices that weren't plugged in at startup. When one shows up, start playing to it (call every few seconds). */
+let reviving = false;
+/** Devices that weren't there at startup stay chosen: a channel's mic or system audio, an output's device and a
+ *  monitor device are all picked up when they show up (call every few seconds). */
 export async function reviveMissingDevices() {
-  if (!inTauri || !useStore.getState().sinks.some(n => n.missing?.length)) return;
-  const present = new Set((await listCatalog()).renders.map(d => d.id));
-  for (const n of useStore.getState().sinks) {
-    const miss = n.missing ?? [];
-    const still = miss.filter(id => !present.has(id));
-    if (!miss.length || still.length === miss.length) continue;
-    const live = (n.devices ?? []).filter(d => !still.includes(d.id));
-    await setMixDevices(n.id, live.map(d => d.id)).catch(() => {});
-    useStore.getState().patchNode("sink", n.id, { missing: still });
-  }
+  if (!inTauri || reviving) return;
+  const { sources, sinks, monitor } = useStore.getState();
+  const stalled = !!monitor.target && monitor.id === null && monitor.devices.length > 0; // couldn't start at startup
+  if (!stalled && !monitor.missing?.length && !sinks.some(n => n.missing?.length) && !sources.some(n => n.members?.some(m => m.type === "input" && m.missing))) return;
+  reviving = true;
+  try {
+    const cat = await listCatalog();
+    const captures = new Set(cat.captures.map(d => d.id)), renders = new Set(cat.renders.map(d => d.id));
+    const back = (m: Member) => m.type === "input" && !!m.missing && (m.kind === "mic" ? captures.has(m.key) : m.kind === "system" && renders.has(m.key));
+    for (const { id } of useStore.getState().sources) {
+      const members = useStore.getState().sources.find(n => n.id === id)?.members ?? [];
+      // setMembers puts the old list back if it fails, so it is tried again next time
+      if (members.some(back)) await setMembers(id, members.map(m => (back(m) ? { ...m, missing: false } : m))).catch(() => {});
+    }
+    for (const n of useStore.getState().sinks) {
+      const miss = n.missing ?? [];
+      const still = miss.filter(id => !renders.has(id));
+      if (still.length === miss.length) continue;
+      const live = (n.devices ?? []).filter(d => !still.includes(d.id));
+      await playTo(n.id, live.map(d => d.id)).catch(() => {});
+      useStore.getState().patchNode("sink", n.id, { missing: still });
+    }
+    const mon = useStore.getState().monitor;
+    const miss = mon.missing ?? [];
+    const still = miss.filter(id => !renders.has(id));
+    if (still.length !== miss.length) {
+      if (mon.id !== null) await playTo(mon.id, mon.devices.filter(d => !still.includes(d.id)).map(d => d.id)).catch(() => {});
+      useStore.getState().setMonitorState({ missing: still });
+    }
+    const now = useStore.getState().monitor;
+    if (now.target && now.id === null && now.devices.length) await setMonitor(now.target).catch(() => {});
+  } finally { reviving = false; }
 }
 
 /** Add one device to an output, or remove it if it's already there. */
@@ -153,22 +183,29 @@ export async function setMonitor(target: string | null, devices?: Device[]) {
   const st = useStore.getState();
   const devs = devices ?? st.monitor.devices;
   let id = st.monitor.id;
+  // devices that aren't present stay chosen (and saved) but aren't opened
+  const missing = (st.monitor.missing ?? []).filter(m => devs.some(d => d.id === m));
+  const live = devs.map(d => d.id).filter(d => !missing.includes(d));
   if (target === null || devs.length === 0) {
     if (id !== null) {
       for (const kk of Object.keys(st.xp)) { const [s, k] = kk.split(":").map(Number); if (k === id) st.disconnect(s, id); }
-      st.setMonitorState({ target: null, id: null, devices: devs });
+      st.setMonitorState({ target: null, id: null, devices: devs, missing });
       if (inTauri) await removeMix(id).catch(() => {});
-    } else st.setMonitorState({ target: null, devices: devs });
+    } else st.setMonitorState({ target: null, devices: devs, missing });
     return;
   }
-  const same = st.monitor.devices.length === devs.length && st.monitor.devices.every(d => devs.some(x => x.id === d.id));
+  const open = st.monitor.devices.map(d => d.id).filter(d => !st.monitor.missing?.includes(d));
+  const same = open.length === live.length && open.every(d => live.includes(d));
   if (id === null) {
     id = inTauri ? await createMix(null) : demoId++;
-    if (inTauri) await setMixDevices(id, devs.map(d => d.id));
-    st.setMonitorState({ target, devices: devs, id });
+    if (inTauri) {
+      try { await playTo(id, live); }
+      catch (e) { await removeMix(id).catch(() => {}); throw e; }
+    }
+    st.setMonitorState({ target, devices: devs, id, missing });
   } else {
-    if (!same && inTauri) await setMixDevices(id, devs.map(d => d.id));
-    st.setMonitorState({ target, devices: devs });
+    if (!same && inTauri) await playTo(id, live);
+    st.setMonitorState({ target, devices: devs, missing });
   }
   syncMonitor();
 }

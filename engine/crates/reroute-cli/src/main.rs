@@ -160,7 +160,7 @@ fn main() {
             let ch = engine.add_channel().expect("channel");
             engine.set_members(ch, vec![0], vec![]).expect("members");
             engine.send(Command::SetSinkGain { sink: sink(0), db: gain }).unwrap();
-            engine.send(Command::SetCrosspoint { src: src(ch), sink: sink(0), db: Some(0.0) }).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1) });
+            if let Some(w) = engine.send(Command::SetCrosspoint { src: src(ch), sink: sink(0), db: Some(0.0) }).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1) }) { eprintln!("warning: {w}"); }
             for _ in 0..secs * 2 {
                 std::thread::sleep(Duration::from_millis(500));
                 println!("source peak {:.4}   sink peak {:.5}", engine.meters.take_source(ch as usize), engine.meters.take_sink(0));

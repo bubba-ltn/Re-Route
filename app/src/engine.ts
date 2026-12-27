@@ -8,11 +8,12 @@ export type Command =
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
 
-/** Rejects with the engine's error message (e.g. a feedback loop or an unavailable device). */
-export async function sendCommand(c: Command): Promise<void> {
-  if (!inTauri) return;
+/** Rejects when the engine refuses the command (e.g. a feedback loop). Resolves to a warning when it was applied
+ *  but an output device wouldn't open yet (the engine keeps retrying), otherwise null. */
+export async function sendCommand(c: Command): Promise<string | null> {
+  if (!inTauri) return null;
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("engine_command", { command: c });
+  return invoke<string | null>("engine_command", { command: c });
 }
 
 export interface DeviceDto { id: string; name: string }
@@ -55,9 +56,9 @@ export const setChannelMembers = (id: number, inputs: number[], channels: number
 export const refreshStreams = () => invoke<number[]>("refresh_streams");
 export const removeChannel = (id: number) => invoke<void>("remove_channel", { id });
 export const createMix = (deviceId: string | null) => invoke<number>("create_mix", { deviceId });
-export const setMixDevice = (id: number, deviceId: string | null) => invoke<void>("set_mix_device", { id, deviceId });
-/** Every device an output plays to (empty = virtual-only). */
-export const setMixDevices = (id: number, deviceIds: string[]) => invoke<void>("set_mix_devices", { id, deviceIds });
+export const setMixDevice = (id: number, deviceId: string | null) => invoke<string | null>("set_mix_device", { id, deviceId });
+/** Every device an output plays to (empty = virtual-only). Resolves like `sendCommand`. */
+export const setMixDevices = (id: number, deviceIds: string[]) => invoke<string | null>("set_mix_devices", { id, deviceIds });
 /** Rename a Windows audio device; resolves to the name it now shows. */
 export const renameEndpoint = (id: string, name: string) => invoke<string>("rename_endpoint", { id, name });
 export const removeMix = (id: number) => invoke<void>("remove_mix", { id });
@@ -76,13 +77,22 @@ export const removeFx = (id: number) => call<void>("remove_fx", { id });
 export const setFxBypass = (id: number, bypass: boolean) => call<void>("set_fx_bypass", { id, bypass });
 export const openFxEditor = (id: number) => call<void>("open_fx_editor", { id });
 
+/** Flush the audio buffers and zero the health counters (also happens by itself every hour; a recording postpones that). */
+export const resyncAudio = () => invoke<void>("resync_audio");
 export interface Health { underruns: number; drops: number; lateTicks: number; maxWorkUs: number }
 export async function onHealth(cb: (h: Health) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<Health>("health", e => cb(e.payload));
 }
 
+/** Finish every running recording's file. */
+export const finishRecordings = () => invoke<void>("finish_recordings");
+
 export const loadLayout = () => invoke<string | null>("load_layout");
+/** Keep the layout that just loaded as the previous-good backup. */
+export const backupLayout = () => invoke<void>("backup_layout");
+/** Copy a layout that couldn't be loaded aside; resolves to the copy's path. */
+export const preserveLayout = () => invoke<string>("preserve_layout");
 export const saveLayout = (json: string) => invoke<void>("save_layout", { json });
 
 export interface DriverInfo { state: "notInstalled" | "running" | "problem"; problem?: number; packageAvailable: boolean }

@@ -49,7 +49,7 @@ interface State {
   fx: Record<string, FxSlot[]>; // "source:3" / "sink:1" -> insert chain
   error: string | null;
   /** The one output you listen to, and the monitor devices (headphones, speakers…) it plays on. `id` is the hidden engine output that mirrors it. */
-  monitor: { target: string | null; devices: Device[]; id: number | null };
+  monitor: { target: string | null; devices: Device[]; id: number | null; /** ids of chosen devices that aren't present right now */ missing?: string[] };
   setMonitorState: (m: Partial<State["monitor"]>) => void;
 
   addSource: (n: Node) => void;
@@ -82,9 +82,11 @@ const demoSinks: Node[] = [
 ];
 
 export const useStore = create<State>((set, get) => {
-  // Send to the engine; on failure show the error and run `revert`.
+  // Send to the engine; if it refuses, show the error and run `revert`.
   const fire = (c: Command, revert?: () => void) =>
-    sendCommand(c).catch((e: unknown) => { revert?.(); set({ error: String(e) }); });
+    sendCommand(c)
+      .then(warning => { if (warning) set({ error: warning }); }) // applied; a device is still being retried
+      .catch((e: unknown) => { revert?.(); set({ error: String(e) }); });
   const effective = (s: number, k: number) => (get().xpMute[key(s, k)] ? MUTE_DB : get().xp[key(s, k)] ?? 0);
   const dropCable = (s: number, k: number) => set(st => {
     const xp = { ...st.xp }, xpMute = { ...st.xpMute };

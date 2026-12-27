@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { inTauri } from "../engine";
+import { installUpdate } from "./RecBar";
 
-type Update = { version: string; downloadAndInstall: () => Promise<void> };
+type Update = { version: string; download: () => Promise<void>; install: () => Promise<void> };
 
 /** Checks GitHub Releases on launch (and every 6 h); offers a one-click install + restart. */
 export function UpdateBanner() {
@@ -27,9 +28,7 @@ export function UpdateBanner() {
   const install = async () => {
     setBusy(true); setErr(null);
     try {
-      await update.downloadAndInstall();
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
+      await installUpdate(update);
     } catch (e) { setErr(String(e)); setBusy(false); }
   };
   return (

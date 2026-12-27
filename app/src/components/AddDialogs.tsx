@@ -225,8 +225,11 @@ export function OutputDialog({ id, onClose }: { id: number; onClose: () => void 
           <h4>Listen on</h4>
           {cat?.renders.map(d => (
             <button key={d.id} className={`mitem${onMon(d) ? " sel" : ""}`} onClick={() => (onMon(d) ? removeMonitorDevice(d) : addMonitorDevice(node.uid, d)).catch(fail)}>
-              {onMon(d) ? "☑" : "☐"} 🎧 {d.name}
+              {onMon(d) ? "☑" : "☐"} 🎧 {d.name}{onMon(d) && st.monitor.missing?.includes(d.id) && <em className="bad"> not found</em>}
             </button>
+          ))}
+          {monitored && st.monitor.devices.filter(d => !cat?.renders.some(r => r.id === d.id)).map(d => (
+            <button key={d.id} className="mitem sel" onClick={() => removeMonitorDevice(d).catch(fail)}>☑ 🎧 {d.name}<em className="bad"> not found</em></button>
           ))}
         </>
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { inTauri, revealFile, startRecording, stopRecording } from "../engine";
+import { finishRecordings, inTauri, revealFile, startRecording, stopRecording } from "../engine";
 import { Node, useStore } from "../store";
 
 /** Recordings in progress (by "sink:3" / "source:1") and the last one that finished. */
@@ -28,6 +28,16 @@ export async function toggleRecording(side: "source" | "sink", node: Node) {
       set({ active: { ...useRec.getState().active, [k]: { since: Date.now(), path, name: node.name } }, last: null });
     }
   } catch (e) { useStore.setState({ error: String(e) }); }
+}
+
+/** Download and install an app update, then restart. Installing ends the process abruptly, so recordings are finished first. */
+export async function installUpdate(update: { download: () => Promise<void>; install: () => Promise<void> }) {
+  await update.download();
+  await finishRecordings();
+  useRec.getState().set({ active: {} });
+  await update.install();
+  const { relaunch } = await import("@tauri-apps/plugin-process");
+  await relaunch();
 }
 
 /** ⏺ on a channel or output header: start or stop recording it to a WAV. */

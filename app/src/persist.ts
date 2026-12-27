@@ -1,4 +1,4 @@
-import { Catalog, inTauri, loadLayout, saveLayout } from "./engine";
+import { Catalog, backupLayout, inTauri, loadLayout, preserveLayout, saveLayout } from "./engine";
 import { addBuiltin, addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
 import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
@@ -98,20 +98,42 @@ let defaultsAdded = false;
 let driverBound = false;
 let vbBound = false;
 let needsSave = false;
+/** Set when a layout failed to load and couldn't be copied aside: saving would destroy it. */
+let saveBlocked = false;
 let restoring: Promise<void> | null = null;
+
+/** Throws unless `raw` is a layout this version understands. */
+function parseLayout(raw: string): Layout {
+  const parsed = JSON.parse(raw.replace(/^\uFEFF/, "")); // tolerate a byte-order mark (Notepad/PowerShell add one)
+  if (parsed?.v === 1) { needsSave = true; return migrateV1(parsed); }
+  if (parsed?.v !== 3) throw new Error(`unknown layout version ${parsed?.v}`);
+  if (![parsed.channels, parsed.mixes, parsed.cables].every(Array.isArray)) throw new Error("channels, outputs or cables are missing");
+  if (!parsed.channels.every((c: any) => Array.isArray(c?.members))) throw new Error("a channel has no member list");
+  return parsed as Layout;
+}
+
+/** Put a layout that wouldn't load somewhere safe (or stop saving), and say what happened. */
+async function setAsideBadLayout(why: unknown): Promise<string> {
+  try {
+    const copy = await preserveLayout();
+    return `Your saved layout couldn't be loaded, so Re-Route started with defaults. The old file was kept as ${copy} (${why})`;
+  } catch (e) {
+    saveBlocked = true;
+    return `Your saved layout couldn't be loaded or copied aside, so nothing will be saved and the file stays as it is. Restart to try again. (${why}; ${e})`;
+  }
+}
 
 /** Rebuild the saved channels, outputs, cables and levels. Runs once (React may mount twice in dev). */
 export function restoreLayout(cat: Catalog): Promise<void> {
   restoring ??= (async () => {
     let L: Layout | null = null;
+    let loadFailure: string | null = null;
     try {
       const raw = await loadLayout();
-      if (raw) {
-        const parsed = JSON.parse(raw.replace(/^﻿/, "")); // tolerate a byte-order mark (Notepad/PowerShell add one)
-        if (parsed.v === 3) L = parsed as Layout;
-        else if (parsed.v === 1) { L = migrateV1(parsed); needsSave = true; }
+      if (raw !== null) {
+        L = parseLayout(raw);
       }
-    } catch (e) { useStore.setState({ error: `Couldn't read saved layout: ${e}` }); }
+    } catch (e) { useStore.setState({ error: (loadFailure = await setAsideBadLayout(e)) }); }
 
     if (!L) { defaultsAdded = false; needsSave = true; }
     else {
@@ -150,11 +172,13 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         if (m.mute) st.setSinkMute(n.id, true);
         for (const f of m.fx ?? []) await addBuiltin("sink", n.id, f.kind, f.settings, f.bypass).catch(e => useStore.setState({ error: String(e) }));
       }
-      // 3b. the monitor (headphones) output, if its device is present
+      // 3b. the monitor (headphones) output: every chosen device is kept; absent ones are attached when they appear
       const monDevs = L.monitor ? (L.monitor.devices ?? (L.monitor.device ? [L.monitor.device] : [])) : [];
-      const monHere = monDevs.filter(d => ren.has(d.id));
-      if (L.monitor?.target && monHere.length) await setMonitor(L.monitor.target, monHere).catch(() => {});
-      else if (monDevs.length) useStore.getState().setMonitorState({ devices: monDevs });
+      if (monDevs.length) {
+        const target = L.monitor?.target ?? null;
+        st.setMonitorState({ devices: monDevs, missing: monDevs.filter(d => !ren.has(d.id)).map(d => d.id) });
+        if (target) await setMonitor(target).catch(e => { st.setMonitorState({ target }); useStore.setState({ error: String(e) }); });
+      }
       // 4. cables
       for (const c of L.cables) {
         const s = byUid.get(c.ch), k = mixByUid.get(c.mix);
@@ -169,6 +193,8 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       if (L.pads) useBoard.getState().set({ pads: L.pads });
       if (L.apps) useAppWatch.getState().set({ policy: L.apps.policy, ignored: L.apps.ignored });
       if (L.midi) { useMidi.getState().set({ maps: L.midi.maps }); if (L.midi.port) await openMidi(L.midi.port).catch(() => useMidi.getState().set({ port: L.midi!.port })); }
+      // Only now is the file known to restore, so only now may it replace the last good backup.
+      await backupLayout().catch(e => useStore.setState({ error: `Couldn't back up the layout: ${e}` }));
     }
     if (!defaultsAdded) { await addDefaultChannels(); defaultsAdded = true; needsSave = true; }
 
@@ -205,6 +231,7 @@ export function restoreLayout(cat: Catalog): Promise<void> {
       vbBound = true;
       needsSave = true;
     }
+    if (loadFailure) useStore.setState({ error: loadFailure }); // later startup messages mustn't hide this one
   })();
   return restoring;
 }
@@ -215,6 +242,7 @@ export function startAutosave(): () => void {
   let last = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   const write = () => {
+    if (saveBlocked) return;
     const json = JSON.stringify(snapshot(defaultsAdded));
     if (json === last) return;
     saveLayout(json).then(() => { last = json; }).catch(e => useStore.setState({ error: `Couldn't save layout: ${e}` }));

@@ -1,7 +1,7 @@
 //! SPSC sample rings between independently clocked threads, with drift compensation.
 
 use rtrb::{Consumer, Producer};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 /// Health counters for one ring (all monotonically increasing).
@@ -15,6 +15,16 @@ pub struct RingStats {
     pub trims: AtomicU32,
     /// Packets the producer had to drop because the ring was full.
     pub drops: AtomicU32,
+    /// Ask the reader to throw away what is buffered and prime again (a re-sync).
+    pub resync: AtomicBool,
+}
+
+impl RingStats {
+    /// Zero the counters and have the reader re-sync on its next block.
+    pub fn resync(&self) {
+        for c in [&self.underruns, &self.corrections, &self.trims, &self.drops] { c.store(0, Ordering::Relaxed); }
+        self.resync.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Push as much of `data` as fits atomically; drops the whole slice if the ring is full.
@@ -30,9 +40,14 @@ pub fn push_slice(p: &mut Producer<f32>, data: &[f32], stats: &RingStats) {
     }
 }
 
+/// Frames that must be left beyond the block being read: the level as seen by the reader can drop by a whole
+/// 240-frame mixer block at once when the two clocks' phases cross, plus 2.5 ms of scheduling jitter.
+const HEADROOM: usize = 360;
+
 /// Reads fixed-size blocks from a ring whose producer runs on a different clock.
 /// Keeps the fill level near `target` by stretching/squeezing a block by one frame
-/// (linear interpolation) when the level leaves the `target ± band` window.
+/// (linear interpolation) when the level leaves the `target ± band` window. The low edge is raised to
+/// one block plus `HEADROOM` (at most `target`), so a slow source is corrected before it runs dry.
 pub struct AdaptiveReader {
     cons: Consumer<f32>,
     primed: bool,
@@ -49,6 +64,11 @@ impl AdaptiveReader {
     /// (re)priming or on underrun.
     pub fn pull(&mut self, out: &mut [f32], target: usize, band: usize) {
         let n = out.len() / 2;
+        if self.stats.resync.swap(false, Ordering::Relaxed) {
+            let held = self.cons.slots() & !1; // whole frames only, so left and right stay in place
+            if let Ok(c) = self.cons.read_chunk(held) { c.commit_all(); }
+            self.primed = false;
+        }
         let mut level = self.cons.slots() / 2;
         if !self.primed {
             if level >= target { self.primed = true } else { out.fill(0.0); return }
@@ -67,7 +87,8 @@ impl AdaptiveReader {
             level = target;
             self.stats.trims.fetch_add(1, Ordering::Relaxed);
         }
-        let d: isize = if level > target + band { 1 } else if level + band < target { -1 } else { 0 };
+        let low = target.saturating_sub(band).max((n + HEADROOM).min(target));
+        let d: isize = if level > target + band { 1 } else if level < low { -1 } else { 0 };
         let mut inn = (n as isize + d) as usize;
         if inn > level || inn * 2 > self.scratch.len() || n < 2 { inn = n; }
         if inn != n { self.stats.corrections.fetch_add(1, Ordering::Relaxed); }
@@ -121,6 +142,58 @@ mod tests {
         r.pull(&mut out, 720, 480);
         for _ in 0..10 { r.pull(&mut out, 720, 480); }
         assert!(out.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn resync_drops_the_backlog_and_zeroes_counters() {
+        let (mut p, c) = rtrb::RingBuffer::new(8192);
+        let mut r = AdaptiveReader::new(c, Default::default());
+        push_slice(&mut p, &vec![0.5; 2 * 2000], &RingStats::default());
+        r.stats.underruns.store(3, Ordering::Relaxed);
+        r.stats.resync();
+        let mut out = vec![1.0f32; 480];
+        r.pull(&mut out, 720, 480);
+        assert!(out.iter().all(|&x| x == 0.0), "silent while priming again");
+        assert_eq!(r.cons.slots(), 0);
+        assert_eq!(r.stats.underruns.load(Ordering::Relaxed), 0, "priming is not a dropout");
+        push_slice(&mut p, &vec![0.25; 2 * 1000], &RingStats::default());
+        r.pull(&mut out, 720, 480);
+        assert!(out.iter().all(|&x| (x - 0.25).abs() < 1e-6));
+    }
+
+    /// Simulate a producer on a clock `ppm` off the reader's, with up to 2 ms of delivery jitter, for 20 minutes.
+    fn drift_run(packet: usize, n: usize, target: usize, band: usize, ppm: f64) {
+        let (mut p, c) = rtrb::RingBuffer::new(32768);
+        let mut r = AdaptiveReader::new(c, Default::default());
+        let stats = r.stats.clone();
+        let (data, mut out) = (vec![0.5f32; packet * 2], vec![0.0f32; n * 2]);
+        let mut seed = 1u32;
+        let mut jitter = move || { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345); (seed >> 16) as f64 / 65_536.0 * 0.002 };
+        let period = packet as f64 / (48_000.0 * (1.0 + ppm * 1e-6));
+        let (mut sent, mut due, mut peak) = (1u64, period + jitter(), 0);
+        for i in 0..(20 * 60 * 48_000 / n) {
+            let now = i as f64 * n as f64 / 48_000.0;
+            while due <= now {
+                push_slice(&mut p, &data, &stats);
+                sent += 1;
+                due = sent as f64 * period + jitter();
+            }
+            peak = peak.max(r.cons.slots() / 2);
+            r.pull(&mut out, target, band);
+        }
+        let count = |c: &AtomicU32| c.load(Ordering::Relaxed);
+        let case = format!("packet {packet}, block {n}, {ppm} ppm");
+        assert_eq!(count(&stats.underruns), 0, "underruns: {case}");
+        assert_eq!((count(&stats.trims), count(&stats.drops)), (0, 0), "{case}");
+        assert!(peak <= target + band + packet, "latency stays bounded ({peak} frames): {case}");
+    }
+
+    #[test]
+    fn drifting_clocks_never_underrun() {
+        for ppm in [-100.0, 100.0] {
+            drift_run(480, 240, 720, 480, ppm); // an input: capture packets into the mixer
+            drift_run(240, 480, 840, 480, ppm); // an output: mixer blocks into a device
+        }
     }
 
     #[test]

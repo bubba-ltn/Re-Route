@@ -64,7 +64,13 @@ fn writer(mut cons: Consumer<f32>, path: PathBuf, stop: Arc<AtomicBool>, frames:
     let e = |e: std::io::Error| format!("{}: {e}", path.display());
     let mut bytes: Vec<u8> = Vec::with_capacity(48_000 * 6);
     let mut data_bytes: u64 = 0;
+    let mut patched = Instant::now();
     loop {
+        // Keep the header's sizes current, so a file is still playable if the process is killed or power is lost.
+        if patched.elapsed() >= Duration::from_secs(1) {
+            patch_header(&mut out, data_bytes).map_err(e)?;
+            patched = Instant::now();
+        }
         let stopping = stop.load(Ordering::Acquire);
         let n = cons.slots();
         if n > 0 {
@@ -87,13 +93,19 @@ fn writer(mut cons: Consumer<f32>, path: PathBuf, stop: Arc<AtomicBool>, frames:
             std::thread::sleep(Duration::from_millis(15));
         }
     }
-    // Fix up the sizes in the header (WAV stores 32-bit sizes: ~6 hours at this format; clamp rather than wrap).
+    patch_header(&mut out, data_bytes).map_err(e)?;
+    out.get_mut().sync_all().map_err(e)
+}
+
+/// Write the sizes into the header (WAV stores 32-bit sizes: ~6 hours at this format; clamp rather than wrap),
+/// leaving the file positioned at its end.
+fn patch_header(out: &mut BufWriter<File>, data_bytes: u64) -> std::io::Result<()> {
     let size = data_bytes.min(u32::MAX as u64 - 64) as u32;
-    out.flush().map_err(e)?;
+    out.flush()?;
     let f = out.get_mut();
-    f.seek(SeekFrom::Start(0)).map_err(e)?;
-    f.write_all(&header(size)).map_err(e)?;
-    f.flush().map_err(e)?;
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(&header(size))?;
+    f.seek(SeekFrom::End(0))?;
     Ok(())
 }
 
@@ -157,6 +169,21 @@ mod tests {
         // sample 60 of the block is the +0.5 peak of the sine on the left, -0.5 on the right
         let s = |i: usize| { let o = 44 + i * 3; let v = i32::from_le_bytes([0, b[o], b[o + 1], b[o + 2]]) >> 8; v as f32 / 8_388_608.0 };
         assert!((s(60 * 2) - 0.5).abs() < 1e-3 && (s(60 * 2 + 1) + 0.5).abs() < 1e-3);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_header_is_kept_current_while_recording() {
+        let path = std::env::temp_dir().join(format!("rr-rec-live-{}.wav", std::process::id()));
+        let (mut tap, rec) = start(path.clone()).unwrap();
+        tap.push(&[0.25f32; 480]);
+        std::thread::sleep(Duration::from_millis(1300));
+        let b = std::fs::read(&path).unwrap(); // not finished: as if the process had been killed here
+        assert_eq!(u32::from_le_bytes(b[40..44].try_into().unwrap()), 240 * 2 * 3);
+        tap.push(&[0.25f32; 480]);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(rec.finish().unwrap().frames, 480, "appending carries on after a header update");
+        assert_eq!(std::fs::read(&path).unwrap().len(), 44 + 480 * 2 * 3);
         let _ = std::fs::remove_file(&path);
     }
 

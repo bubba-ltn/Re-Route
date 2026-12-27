@@ -61,8 +61,8 @@ const SRC_BAND: usize = 480;
 const SMOOTH: f32 = 0.002;
 
 struct FxEntry { id: u32, bypass: bool, fx: Box<dyn Effect> }
-/// One ring per device an output plays to.
-struct SinkSlot { outs: Vec<(Producer<f32>, Arc<RingStats>)> }
+/// One ring per device an output plays to, keyed by device id.
+struct SinkSlot { outs: Vec<(String, Producer<f32>, Arc<RingStats>)> }
 
 /// Mixer-thread health.
 #[derive(Default)]
@@ -132,7 +132,8 @@ struct Inner {
     in_streams: HashMap<usize, StreamHandle>,
     /// Process id each app input's stream was opened for.
     in_pid: HashMap<usize, u32>,
-    sink_streams: HashMap<usize, Vec<StreamHandle>>,
+    /// Running streams of each output, keyed by device id.
+    sink_streams: HashMap<usize, Vec<(String, StreamHandle)>>,
     /// Devices of each output that couldn't be opened last time (unplugged); retried when they show up again.
     sink_failed: HashMap<usize, Vec<String>>,
 }
@@ -262,7 +263,7 @@ impl Engine {
                 if s.sink[k].is_some() || s.rec_sink[k].is_some() { soft_clip(buf); } // last stage: sources summing past full scale must not hard-clip
                 if let Some(t) = &mut s.rec_sink[k] { t.push(buf); }
                 if let Some(sl) = &mut s.sink[k] {
-                    for (prod, stats) in sl.outs.iter_mut() { push_slice(prod, buf, stats); }
+                    for (_, prod, stats) in sl.outs.iter_mut() { push_slice(prod, buf, stats); }
                 }
             }
             ts.max_work_us.fetch_max(began.elapsed().as_micros() as u32, Ordering::Relaxed);
@@ -322,6 +323,14 @@ impl Engine {
         rec.finish()
     }
 
+    /// Finish every running recording (on quit, restart, shutdown or update).
+    pub fn stop_all_recordings(&self) {
+        let keys: Vec<(bool, usize)> = self.recs.lock().unwrap().keys().copied().collect();
+        for (sink, i) in keys {
+            if let Err(e) = self.stop_recording(if sink { Side::Sink } else { Side::Source }, i) { eprintln!("recording: {e}"); }
+        }
+    }
+
     /// Running recordings: (is output, index, file, seconds so far, dropped blocks).
     pub fn recordings(&self) -> Vec<(bool, usize, std::path::PathBuf, f64, u32)> {
         self.recs.lock().unwrap().iter().map(|(&(sink, i), r)| (sink, i, r.path.clone(), r.seconds(), r.dropped_blocks())).collect()
@@ -329,8 +338,11 @@ impl Engine {
 
     // ---- commands ---------------------------------------------------------------------------
 
-    pub fn send(&self, cmd: Command) -> Result<(), String> {
+    /// `Err` means the command was rejected and nothing changed. `Ok(Some(warning))` means it was applied, but an
+    /// output device wouldn't open yet (busy, held exclusively, audio not ready); it is retried by `refresh_streams`.
+    pub fn send(&self, cmd: Command) -> Result<Option<String>, String> {
         let mut g = self.inner.lock().unwrap();
+        let mut warning = None;
         match cmd {
             Command::SetCrosspoint { src, sink, db } => {
                 let (c, k) = (src.0 as usize, sink.0 as usize);
@@ -338,7 +350,8 @@ impl Engine {
                 if db.is_some() {
                     let fresh = g.xp.insert((c, k));
                     if let Err(e) = g.check_loops() { if fresh { g.xp.remove(&(c, k)); } return Err(e); }
-                    if let Err(e) = self.ensure_sink(&mut g, k) { if fresh { g.xp.remove(&(c, k)); } return Err(e); }
+                    // Only a new cable opens streams (level changes must not retry a busy device on every drag step).
+                    if fresh { warning = self.ensure_sink(&mut g, k).err().map(open_warning); }
                     g.handle.send(cmd);
                     self.refresh(&mut g);
                 } else {
@@ -357,7 +370,7 @@ impl Engine {
             }
             other => { g.handle.send(other); }
         }
-        Ok(())
+        Ok(warning)
     }
 
     // ---- inputs -----------------------------------------------------------------------------
@@ -405,16 +418,13 @@ impl Engine {
         let mut present: Option<HashSet<String>> = None;
         let ks: Vec<usize> = (0..g.sinks.len()).filter(|&k| !g.sinks[k].devices.is_empty() && g.xp.iter().any(|&(_, s)| s == k)).collect();
         for k in ks {
-            let died = g.sink_streams.get(&k).is_some_and(|hs| hs.iter().any(|h| !h.is_alive()));
+            let died = g.sink_streams.get(&k).is_some_and(|hs| hs.iter().any(|(_, h)| !h.is_alive()));
             let mut back = false;
             if g.sink_failed.get(&k).is_some_and(|f| !f.is_empty()) {
                 let set = present.get_or_insert_with(|| reroute_wasapi::list_devices().map(|d| d.into_iter().filter(|x| x.flow == reroute_wasapi::Flow::Render).map(|x| x.id).collect()).unwrap_or_default());
-                back = g.sink_failed[&k].iter().any(|id| set.contains(id));
+                back = g.sink_failed[&k].iter().any(|id| id == "default" || set.contains(id)); // "default" is never listed
             }
-            if died || back {
-                self.release_sink(g, k);
-                let _ = self.ensure_sink(g, k);
-            }
+            if died || back { let _ = self.ensure_sink(g, k); }
         }
     }
 
@@ -534,30 +544,39 @@ impl Engine {
 
     // ---- outputs ----------------------------------------------------------------------------
 
-    /// Open a stream per device the output plays to. A device that can't open (unplugged) doesn't stop the others;
-    /// the error is only returned when none could open.
+    /// Open a stream for each of the output's devices that doesn't have a working one; healthy streams keep playing.
+    /// A device that can't open (unplugged) doesn't stop the others; the error is only returned when none is open.
     fn ensure_sink(&self, g: &mut Inner, k: usize) -> Result<(), String> {
         let devices = g.sinks[k].devices.clone();
-        if devices.is_empty() { return Ok(()); } // virtual-only mix: nothing to play to
-        if g.sink_streams.get(&k).is_some_and(|hs| hs.len() == devices.len() && hs.iter().all(|h| h.is_alive())) { return Ok(()); }
-        self.release_sink(g, k);
-        let (mut outs, mut handles, mut first_err, mut failed) = (Vec::new(), Vec::new(), None, Vec::new());
-        for device_id in devices {
-            let id_copy = device_id.clone();
+        let (mut handles, gone): (Vec<_>, Vec<_>) = g.sink_streams.remove(&k).unwrap_or_default()
+            .into_iter().partition(|(d, h)| h.is_alive() && devices.contains(d));
+        if let Some(sl) = &mut self.slots.lock().unwrap().sink[k] { sl.outs.retain(|(d, ..)| handles.iter().any(|(x, _)| x == d)); }
+        drop(gone); // joins their threads, outside the mixer's lock
+        let (mut outs, mut first_err, mut failed) = (Vec::new(), None, Vec::new());
+        for device_id in &devices {
+            if handles.iter().any(|(d, _)| d == device_id) { continue; }
             let (prod, cons) = RingBuffer::<f32>::new(RING_FRAMES * CHANNELS);
             let stats = Arc::new(RingStats::default());
             let mut reader = AdaptiveReader::new(cons, stats.clone());
-            match spawn_render(device_id, move |buf| {
+            match spawn_render(device_id.clone(), move |buf| {
                 let n = buf.len() / CHANNELS;
                 reader.pull(buf, n + n / 2 + BLOCK / 2, n);
             }) {
-                Ok(h) => { outs.push((prod, stats)); handles.push(h); }
-                Err(e) => { first_err.get_or_insert(e); failed.push(id_copy); }
+                Ok(h) => { outs.push((device_id.clone(), prod, stats)); handles.push((device_id.clone(), h)); }
+                Err(e) => { first_err.get_or_insert(e); failed.push(device_id.clone()); }
             }
         }
         g.sink_failed.insert(k, failed);
-        if outs.is_empty() { return Err(first_err.unwrap_or_else(|| "no output device could be opened".into())); }
-        self.slots.lock().unwrap().sink[k] = Some(SinkSlot { outs });
+        {
+            let mut s = self.slots.lock().unwrap();
+            if handles.is_empty() { s.sink[k] = None; } else { s.sink[k].get_or_insert_with(|| SinkSlot { outs: Vec::new() }).outs.extend(outs); }
+        }
+        if handles.is_empty() {
+            return match devices.is_empty() { // virtual-only mix: nothing to play to
+                true => Ok(()),
+                false => Err(first_err.unwrap_or_else(|| "no output device could be opened".into())),
+            };
+        }
         g.sink_streams.insert(k, handles);
         Ok(())
     }
@@ -565,6 +584,7 @@ impl Engine {
     fn release_sink(&self, g: &mut Inner, k: usize) {
         self.slots.lock().unwrap().sink[k] = None;
         g.sink_streams.remove(&k);
+        g.sink_failed.remove(&k);
     }
 
     /// Add an output at runtime. Returns its id.
@@ -577,7 +597,8 @@ impl Engine {
     }
 
     /// Set the devices an output plays to (empty = virtual-only). Every device plays the same mix.
-    pub fn set_sink_devices(&self, id: u32, devices: Vec<String>) -> Result<(), String> {
+    /// Returns a warning, as `send` does, when the choice is kept but no device would open yet.
+    pub fn set_sink_devices(&self, id: u32, devices: Vec<String>) -> Result<Option<String>, String> {
         let mut g = self.inner.lock().unwrap();
         let k = id as usize;
         if k >= g.sinks.len() { return Err("unknown output".into()); }
@@ -585,9 +606,9 @@ impl Engine {
         let devices: Vec<String> = devices.into_iter().filter(|d| seen.insert(d.clone())).collect();
         let old = std::mem::replace(&mut g.sinks[k].devices, devices);
         if let Err(e) = g.check_loops() { g.sinks[k].devices = old; return Err(e); }
+        if g.xp.iter().any(|&(_, b)| b == k) { return Ok(self.ensure_sink(&mut g, k).err().map(open_warning)); }
         self.release_sink(&mut g, k);
-        if g.xp.iter().any(|&(_, b)| b == k) { self.ensure_sink(&mut g, k)?; }
-        Ok(())
+        Ok(None)
     }
 
     /// Free an output for reuse. Its cables must already be removed.
@@ -636,7 +657,7 @@ impl Engine {
 
     // ---- diagnostics ------------------------------------------------------------------------
 
-    /// Health counters since start.
+    /// Health counters since start or the last re-sync.
     pub fn stats(&self) -> EngineStats {
         let t = &self.tick_stats;
         let s = self.slots.lock().unwrap();
@@ -646,8 +667,29 @@ impl Engine {
             max_behind: t.max_behind.load(Ordering::Relaxed),
             max_work_us: t.max_work_us.load(Ordering::Relaxed),
             sources: s.inputs.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| snap(i, &r.stats))).collect(),
-            sinks: s.sink.iter().enumerate().filter_map(|(i, r)| r.as_ref().and_then(|r| r.outs.first().map(|(_, st)| snap(i, st)))).collect(),
+            sinks: s.sink.iter().enumerate().filter_map(|(i, r)| r.as_ref().and_then(|r| r.outs.first().map(|(_, _, st)| snap(i, st)))).collect(),
         }
+    }
+
+    /// Flush every buffer so inputs and outputs line up again, and zero the health counters.
+    /// Devices stay open; each stream is silent for a few milliseconds while it refills.
+    pub fn resync(&self) {
+        let s = self.slots.lock().unwrap();
+        for r in s.inputs.iter().flatten() { r.stats.resync(); }
+        for (_, _, stats) in s.sink.iter().flatten().flat_map(|sl| sl.outs.iter()) { stats.resync(); }
+        let t = &self.tick_stats;
+        t.late.store(0, Ordering::Relaxed);
+        t.max_behind.store(0, Ordering::Relaxed);
+        t.max_work_us.store(0, Ordering::Relaxed);
+    }
+
+    /// The automatic re-sync: like `resync`, but does nothing (returns false) while anything is being recorded,
+    /// because flushing the buffers would put a gap in the file.
+    pub fn resync_if_idle(&self) -> bool {
+        let recs = self.recs.lock().unwrap(); // held so a recording can't start in between
+        if !recs.is_empty() { return false; }
+        self.resync();
+        true
     }
 
     pub fn sink_count(&self) -> usize { self.inner.lock().unwrap().sinks.len() }
@@ -657,6 +699,8 @@ impl Engine {
         self.inner.lock().unwrap().chans.iter().rposition(|c| c.used).map_or(0, |i| i + 1)
     }
 }
+
+fn open_warning(e: String) -> String { format!("Couldn't open the output device yet. The cable is kept and it will be retried. ({e})") }
 
 pub fn src(i: u32) -> SourceId { SourceId(i) }
 pub fn sink(i: u32) -> SinkId { SinkId(i) }
@@ -698,5 +742,59 @@ mod tests {
         let a = e.add_channel().unwrap();
         let ok = Command::SetCrosspoint { src: src(a), sink: sink(0), db: Some(0.0) };
         assert!(e.send(ok).is_ok(), "virtual-only output needs no device");
+    }
+
+    fn cable(e: &Engine, c: u32, db: Option<f32>) -> Result<Option<String>, String> {
+        e.send(Command::SetCrosspoint { src: src(c), sink: sink(0), db })
+    }
+
+    #[test]
+    fn a_device_that_wont_open_keeps_its_cable_and_is_retried() {
+        let e = Engine::new(vec![], vec![SinkSpec::one("no-such-device".into())]).unwrap();
+        let c = e.add_channel().unwrap();
+        assert!(cable(&e, c, Some(0.0)).unwrap().is_some(), "applied, with a warning");
+        assert!(e.inner.lock().unwrap().xp.contains(&(c as usize, 0)));
+        e.refresh_streams();
+        assert!(e.inner.lock().unwrap().xp.contains(&(c as usize, 0)));
+        assert_eq!(e.inner.lock().unwrap().sink_failed[&0], ["no-such-device"]);
+        assert!(e.set_sink_devices(0, vec!["other-missing".into()]).unwrap().is_some());
+        assert_eq!(cable(&e, c, None).unwrap(), None);
+        assert!(e.inner.lock().unwrap().sink_failed.is_empty());
+    }
+
+    /// Uses the real default playback device (it only ever plays silence); skipped on a machine without one.
+    #[test]
+    fn a_healthy_stream_survives_changes_while_another_device_is_unavailable() {
+        let e = Engine::new(vec![], vec![SinkSpec::one("default".into())]).unwrap();
+        let (a, b) = (e.add_channel().unwrap(), e.add_channel().unwrap());
+        if cable(&e, a, Some(0.0)).unwrap().is_some() { eprintln!("skipped: no default playback device"); return; }
+        let stats = |e: &Engine| e.slots.lock().unwrap().sink[0].as_ref().map(|s| s.outs.iter().map(|(_, _, st)| st.clone()).collect::<Vec<_>>()).unwrap();
+        let first = stats(&e).remove(0);
+        assert_eq!(e.set_sink_devices(0, vec!["default".into(), "no-such-device".into()]).unwrap(), None);
+        cable(&e, b, Some(0.0)).unwrap();
+        cable(&e, b, Some(-6.0)).unwrap();
+        e.refresh_streams();
+        let now = stats(&e);
+        assert_eq!(now.len(), 1);
+        assert!(Arc::ptr_eq(&first, &now[0]), "the stream was not reopened");
+        e.set_sink_devices(0, vec!["no-such-device".into()]).unwrap();
+        assert!(e.slots.lock().unwrap().sink[0].is_none(), "removed device is closed");
+    }
+
+    #[test]
+    fn the_automatic_resync_waits_for_recordings_and_quitting_finishes_them() {
+        let e = engine();
+        let c = e.add_channel().unwrap() as usize;
+        let path = std::env::temp_dir().join(format!("rr-quit-test-{}.wav", std::process::id()));
+        e.start_recording(Side::Source, c, path.clone()).unwrap();
+        assert!(!e.resync_if_idle(), "postponed while recording");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        e.stop_all_recordings();
+        assert!(e.recordings().is_empty());
+        assert!(e.resync_if_idle());
+        let b = std::fs::read(&path).unwrap();
+        let data = u32::from_le_bytes(b[40..44].try_into().unwrap()) as usize;
+        assert!(data > 0 && b.len() == 44 + data, "header length matches the file");
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -8,7 +8,7 @@ use reroute_wasapi::{get_app_output, list_app_sessions, list_devices, set_app_ou
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -35,6 +35,8 @@ impl From<Command> for EngineCommand {
         }
     }
 }
+
+const RESYNC_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -111,8 +113,12 @@ fn init_engine(app: AppHandle, state: State<EngineState>) -> Result<Catalog, Str
     let meter_engine = engine.clone();
     let health_engine = engine.clone();
     let health_app = app.clone();
+    let mut last_resync = Instant::now();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
+        // Re-sync and clear once an hour, so small drifts and old warnings don't pile up. Runs here so it also happens while the window is in the tray.
+        // A recording postpones it (it would leave a gap in the file); it then happens as soon as recording stops.
+        if last_resync.elapsed() >= RESYNC_EVERY && health_engine.resync_if_idle() { last_resync = Instant::now(); }
         let st = health_engine.stats();
         let sum = |v: &[reroute_engine::RingSnapshot], f: fn(&reroute_engine::RingSnapshot) -> u32| v.iter().map(f).sum::<u32>();
         let frame = HealthFrame {
@@ -251,18 +257,27 @@ fn load_layout(app: AppHandle) -> Result<Option<String>, String> {
     }
 }
 
-/// Write the layout atomically (temp file + rename) so a crash mid-save can't corrupt it.
+/// Write the layout atomically (temp file + flush + rename) so a crash mid-save can't corrupt it.
 #[tauri::command]
 fn save_layout(app: AppHandle, json: String) -> Result<(), String> {
-    let p = layout_path(&app)?;
-    let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    layout::write(&layout_path(&app)?, json.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Keep the layout that just loaded successfully as layout.json.bak.
+#[tauri::command]
+fn backup_layout(app: AppHandle) -> Result<(), String> {
+    layout::backup(&layout_path(&app)?).map_err(|e| e.to_string())
+}
+
+/// Copy a layout that couldn't be loaded aside before anything is saved over it; returns where it went.
+#[tauri::command]
+fn preserve_layout(app: AppHandle) -> Result<String, String> {
+    layout::preserve(&layout_path(&app)?).map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string())
 }
 
 /// Async so opening/closing streams (which can take 100 ms+) never stalls the UI thread.
 #[tauri::command]
-async fn engine_command(command: Command, state: State<'_, EngineState>) -> Result<(), String> {
+async fn engine_command(command: Command, state: State<'_, EngineState>) -> Result<Option<String>, String> {
     let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
     engine.send(command.into())
 }
@@ -366,6 +381,16 @@ fn stop_recording(side: String, index: usize, state: State<EngineState>) -> Resu
     Ok(RecDto { path: sum.path.to_string_lossy().into_owned(), seconds: sum.frames as f64 / 48_000.0, dropped: sum.dropped_blocks })
 }
 
+/// Finish every running recording (before an update installs, which ends the process without an exit event).
+#[tauri::command]
+fn finish_recordings(state: State<EngineState>) {
+    finish_all_recordings(&state);
+}
+
+fn finish_all_recordings(state: &EngineState) {
+    if let Some(engine) = state.engine.lock().unwrap().clone() { engine.stop_all_recordings(); }
+}
+
 /// Show a file in Explorer.
 #[tauri::command]
 fn reveal_file(path: String) -> Result<(), String> {
@@ -466,6 +491,13 @@ fn refresh_streams(state: State<EngineState>) -> Result<Vec<u32>, String> {
     Ok(state.engine.lock().unwrap().clone().ok_or("engine not started")?.refresh_streams())
 }
 
+/// The manual version of the hourly re-sync (clicking the health readout).
+#[tauri::command]
+fn resync_audio(state: State<EngineState>) -> Result<(), String> {
+    state.engine.lock().unwrap().clone().ok_or("engine not started")?.resync();
+    Ok(())
+}
+
 #[tauri::command]
 fn remove_channel(id: u32, state: State<EngineState>) -> Result<(), String> {
     let engine = state.engine.lock().unwrap().clone().ok_or("engine not started")?;
@@ -482,13 +514,13 @@ fn create_mix(device_id: Option<String>, state: State<EngineState>) -> Result<u3
 }
 
 #[tauri::command]
-fn set_mix_device(id: u32, device_id: Option<String>, state: State<EngineState>) -> Result<(), String> {
+fn set_mix_device(id: u32, device_id: Option<String>, state: State<EngineState>) -> Result<Option<String>, String> {
     state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_sink_devices(id, device_id.into_iter().collect())
 }
 
 /// Set every device an output plays to (empty = virtual-only).
 #[tauri::command]
-fn set_mix_devices(id: u32, device_ids: Vec<String>, state: State<EngineState>) -> Result<(), String> {
+fn set_mix_devices(id: u32, device_ids: Vec<String>, state: State<EngineState>) -> Result<Option<String>, String> {
     state.engine.lock().unwrap().clone().ok_or("engine not started")?.set_sink_devices(id, device_ids)
 }
 
@@ -613,6 +645,7 @@ fn remove_mix(id: u32, state: State<EngineState>) -> Result<(), String> {
 // uninstall 0 / 1; 2 = bad arguments.
 
 mod api;
+mod layout;
 
 fn driver_log(line: &str) {
     use std::io::Write;
@@ -769,7 +802,9 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, set_tray_menu, load_sound, play_sound, stop_sound, stop_all_sounds, playing_sounds, forget_sound, set_duck, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
-        .run(tauri::generate_context!())
-        .expect("error running Re-Route");
+        .invoke_handler(tauri::generate_handler![watch_endpoints, set_endpoint_volume, autostart_get, autostart_set, resync_audio, finish_recordings, backup_layout, preserve_layout, api::api_reply, api::api_publish, midi_ports, midi_open, rename_endpoint, set_mix_devices, driver_status, driver_install, driver_uninstall, load_layout, save_layout, init_engine, list_catalog, engine_command, list_apps, set_tray_menu, load_sound, play_sound, stop_sound, stop_all_sounds, playing_sounds, forget_sound, set_duck, start_recording, stop_recording, reveal_file, app_output_get, app_output_set, create_channel, create_input, set_channel_members, refresh_streams, remove_channel, create_mix, set_mix_device, remove_mix, list_plugins, add_fx, add_builtin_fx, set_fx_param, remove_fx, set_fx_bypass, open_fx_editor])
+        .build(tauri::generate_context!())
+        .expect("error running Re-Route")
+        // Exit covers tray Quit, restart and Windows sign-out/shutdown: finish WAV files before the process ends.
+        .run(|app, event| if let tauri::RunEvent::Exit = event { finish_all_recordings(&app.state::<EngineState>()); });
 }

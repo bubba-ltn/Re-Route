@@ -12,7 +12,7 @@ import { useAppWatch } from "./appwatch";
 import { RecBar } from "./components/RecBar";
 import { Soundboard } from "./components/Soundboard";
 import { SettingsDialog } from "./components/Settings";
-import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams } from "./engine";
+import { Health, initEngine, inTauri, onHealth, onMeters, refreshStreams, resyncAudio } from "./engine";
 import { reviveMissingDevices } from "./actions";
 import { restoreLayout, startAutosave } from "./persist";
 import "@fontsource/inter-tight/400.css";
@@ -25,7 +25,6 @@ import "./styles.css";
 function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const unassigned = useAppWatch(s => s.pending.length);
-  const [baseline, setBaseline] = useState(0);
   useEffect(() => {
     if (!inTauri) return;
     let un: (() => void) | undefined;
@@ -47,7 +46,7 @@ function App() {
       .then(cat => restoreLayout(cat))
       .then(() => { if (!cancelled) stopSave = startAutosave(); })
       .catch(e => useStore.setState({ error: String(e) }));
-    // Every few seconds: reattach apps that restarted, and learn which app inputs are still waiting.
+    // Every few seconds: reattach apps that restarted and devices that reappeared, and learn which app inputs are still waiting.
     const revive = setInterval(() => {
       refreshStreams().then(ids => useStore.getState().setWaiting(ids)).catch(() => {});
       reviveMissingDevices().catch(() => {});
@@ -73,12 +72,13 @@ function App() {
         <DriverBanner />
         <button className="gear" title="Settings" onClick={() => setSettings(true)}>⚙</button>
         {health && (() => {
-          const bad = health.underruns + health.drops + health.lateTicks - baseline;
+          const bad = health.underruns + health.drops + health.lateTicks;
           return (
-            <span className={bad > 0 ? "health bad" : "health"} onClick={() => setBaseline(health.underruns + health.drops + health.lateTicks)}
-              title={`dropouts ${health.underruns}, dropped packets ${health.drops}, late mixer ticks ${health.lateTicks}, slowest mixer block ${(health.maxWorkUs / 1000).toFixed(1)} ms of 5 ms. Click to reset.`}>
+            <button type="button" className={bad > 0 ? "health bad" : "health"}
+              onClick={() => resyncAudio().then(() => setHealth({ underruns: 0, drops: 0, lateTicks: 0, maxWorkUs: 0 })).catch(e => useStore.setState({ error: String(e) }))}
+              title={`dropouts ${health.underruns}, dropped packets ${health.drops}, late mixer ticks ${health.lateTicks}, slowest mixer block ${(health.maxWorkUs / 1000).toFixed(1)} ms of 5 ms. Click to re-sync and clear (also happens every hour, after any recording ends).`}>
               {bad > 0 ? `⚠ ${bad} audio glitches` : "● audio OK"} · {(health.maxWorkUs / 1000).toFixed(1)} ms
-            </span>
+            </button>
           );
         })()}
         {error && <span className="error" onClick={clearError} title="Click to dismiss">⚠ {error}</span>}
