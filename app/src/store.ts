@@ -20,7 +20,11 @@ export interface Node {
   members?: Member[];
   /** Mixes: the devices it plays to (empty = virtual only). Every device plays the same mix. */
   devices?: Device[];
-  /** Mixes: ids of chosen devices that aren't present right now (kept so they come back when plugged in). */
+  /** Mixes: devices this output is also monitored on (headphones, speakers…), kept apart from `devices`. It plays on both. */
+  monitors?: Device[];
+  /** Mixes: the monitors it last had, so monitoring that was stopped can be switched back on. */
+  monitorMemory?: Device[];
+  /** Mixes: ids of chosen devices (plays-to or monitor) that aren't present right now (kept so they come back when plugged in). */
   missing?: string[];
 }
 export interface FxSlot {
@@ -48,9 +52,9 @@ interface State {
   sinkMeter: Record<number, number>;
   fx: Record<string, FxSlot[]>; // "source:3" / "sink:1" -> insert chain
   error: string | null;
-  /** The one output you listen to, and the monitor devices (headphones, speakers…) it plays on. `id` is the hidden engine output that mirrors it. */
-  monitor: { target: string | null; devices: Device[]; id: number | null; /** ids of chosen devices that aren't present right now */ missing?: string[] };
-  setMonitorState: (m: Partial<State["monitor"]>) => void;
+  /** The output monitored most recently and its monitors: what the API's `monitor` field reports, and what an
+   *  output with no monitors of its own gets when a controller switches monitoring on. */
+  monitorRecent: { uid: string | null; devices: Device[] };
 
   addSource: (n: Node) => void;
   addSink: (n: Node) => void;
@@ -99,8 +103,7 @@ export const useStore = create<State>((set, get) => {
     sinks: inTauri ? [] : demoSinks,
     xp: inTauri ? {} : { [key(3, 0)]: 0, [key(1, 0)]: -6, [key(4, 1)]: 0 },
     xpMute: {}, waiting: {}, srcGain: {}, srcMute: {}, sinkGain: {}, sinkMute: {}, srcMeter: {}, sinkMeter: {}, fx: {}, error: null,
-    monitor: { target: null, devices: [], id: null },
-    setMonitorState: m => set(st => ({ monitor: { ...st.monitor, ...m } })),
+    monitorRecent: { uid: null, devices: [] },
 
     clearError: () => set({ error: null }),
     addSource: n => set(st => (st.sources.some(x => x.id === n.id) ? {} : { sources: [...st.sources, n] })),

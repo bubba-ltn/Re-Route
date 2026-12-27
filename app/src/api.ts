@@ -1,6 +1,6 @@
 import { inTauri } from "./engine";
 import { dbToPct, pctToDb } from "./levels";
-import { setMonitor } from "./actions";
+import { setMonitoring, stopAllMonitoring } from "./actions";
 import { Node, useStore } from "./store";
 import { recallScene, saveScene, useScenes } from "./scenes";
 import { triggerPad, useBoard } from "./board";
@@ -12,16 +12,20 @@ const pct = (db: number) => dbToPct(db);
 /** Everything a controller needs to show or drive: outputs and channels with volume (0-100), mute, devices and cables. */
 export function snapshot() {
   const st = useStore.getState();
+  const monitored = st.sinks.filter(n => n.monitors?.length);
+  // `monitor` is the older single-output view: the most recently monitored output (see outputs[].monitors for all of them)
+  const main = monitored.find(n => n.uid === st.monitorRecent.uid) ?? monitored[0];
+  const mainDevices = main?.monitors ?? st.monitorRecent.devices;
   return {
     version: 1,
-    outputs: st.sinks.map(n => ({ id: n.id, uid: n.uid, name: n.name, volume: pct(st.sinkGain[n.id] ?? 0), mute: !!st.sinkMute[n.id], devices: (n.devices ?? []).map(d => d.name), monitored: st.monitor.target === n.uid })),
+    outputs: st.sinks.map(n => ({ id: n.id, uid: n.uid, name: n.name, volume: pct(st.sinkGain[n.id] ?? 0), mute: !!st.sinkMute[n.id], devices: (n.devices ?? []).map(d => d.name), monitored: !!n.monitors?.length, monitors: (n.monitors ?? []).map(d => d.name) })),
     channels: st.sources.map(n => ({ id: n.id, uid: n.uid, name: n.name, volume: pct(st.srcGain[n.id] ?? 0), mute: !!st.srcMute[n.id] })),
     cables: Object.entries(st.xp).flatMap(([k, db]) => {
       const [s, t] = k.split(":").map(Number);
       const ch = st.sources.find(n => n.id === s), out = st.sinks.find(n => n.id === t);
       return ch && out ? [{ channel: ch.uid, output: out.uid, volume: pct(db), mute: !!st.xpMute[k] }] : [];
     }),
-    monitor: { output: st.monitor.target, device: st.monitor.devices[0]?.name ?? null, devices: st.monitor.devices.map(d => d.name) },
+    monitor: { output: main?.uid ?? null, device: mainDevices[0]?.name ?? null, devices: mainDevices.map(d => d.name) },
     sounds: useBoard.getState().pads.map(s => ({ id: s.id, name: s.name })),
     scenes: useScenes.getState().scenes.map(s => ({ id: s.id, name: s.name, active: useScenes.getState().active === s.id })),
   };
@@ -57,11 +61,10 @@ export async function handleApi(method: string, p: any): Promise<unknown> {
     return snapshot();
   }
   if (method === "setMonitorOutput") {
-    // output: name/uid to monitor, or null to stop. The monitor device is chosen in the app (Output dialog → Monitor).
-    if (p?.output == null) { await setMonitor(null); return snapshot(); }
-    const n = find("sink", { uid: p.output, name: p.output });
-    if (!st.monitor.devices.length) throw new Error("no monitor device chosen yet (Output dialog → Monitor)");
-    await setMonitor(n.uid);
+    // output: name/uid to start monitoring, or null to stop (everywhere, or only for `from`). Devices are chosen in the app.
+    const want = p?.output ?? p?.from;
+    if (want == null) { await stopAllMonitoring(); return snapshot(); }
+    await setMonitoring(find("sink", { uid: want, name: want }).uid, p?.output != null);
     return snapshot();
   }
   if (method === "recallScene") {

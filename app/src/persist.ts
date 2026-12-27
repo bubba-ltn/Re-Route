@@ -1,5 +1,5 @@
 import { Catalog, backupLayout, inTauri, loadLayout, preserveLayout, saveLayout } from "./engine";
-import { addBuiltin, addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, setMonitor, syncMembers, syncMonitor } from "./actions";
+import { addBuiltin, addDefaultChannels, nameVbCable, newChannel, newMix, setMembers, syncMembers, applyDevices } from "./actions";
 import { findCables, findVbCables, planVbCables } from "./cables";
 import { Member, useStore } from "./store";
 import { MidiMap, openMidi, startMidi, useMidi } from "./midi";
@@ -26,9 +26,11 @@ interface Layout {
   /** VB-Audio cables have been attached once (one output per cable). */
   vbBound?: boolean;
   channels: { uid: string; name: string; members: (SavedMember | SavedChannelRef)[]; gain: number; mute: boolean; fx?: SavedFx[]; duck?: DuckSetting }[];
-  mixes: { uid: string; name: string; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null; gain: number; mute: boolean; fx?: SavedFx[] }[];
+  mixes: { uid: string; name: string; devices?: { id: string; name: string }[]; monitors?: { id: string; name: string }[]; monitorMemory?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null; gain: number; mute: boolean; fx?: SavedFx[] }[];
   cables: { ch: string; mix: string; db: number; mute: boolean }[];
-  /** Which output is monitored, and on which device. */
+  /** The output monitored most recently and its monitors. */
+  monitorRecent?: { uid: string | null; devices: { id: string; name: string }[] };
+  /** Older layouts only (read, never written): the single monitored output and its devices. */
   monitor?: { target: string | null; devices?: { id: string; name: string }[]; /** older layouts: one device */ device?: { id: string; name: string } | null };
   /** MIDI controller: the input being listened to and which control drives which volume/mute. */
   midi?: { port: string | null; maps: MidiMap[] };
@@ -57,7 +59,7 @@ function snapshot(defaultsAdded: boolean): Layout {
     chUid.set(n.id, n.uid);
   }
   for (const n of st.sinks) {
-    L.mixes.push({ uid: n.uid, name: n.name, devices: n.devices ?? [], gain: st.sinkGain[n.id] ?? 0, mute: !!st.sinkMute[n.id], fx: savedFx(`sink:${n.id}`) });
+    L.mixes.push({ uid: n.uid, name: n.name, devices: n.devices ?? [], monitors: n.monitors ?? [], monitorMemory: n.monitorMemory, gain: st.sinkGain[n.id] ?? 0, mute: !!st.sinkMute[n.id], fx: savedFx(`sink:${n.id}`) });
     mixUid.set(n.id, n.uid);
   }
   for (const [kk, db] of Object.entries(st.xp)) {
@@ -65,7 +67,7 @@ function snapshot(defaultsAdded: boolean): Layout {
     const ch = chUid.get(s), mix = mixUid.get(k);
     if (ch && mix) L.cables.push({ ch, mix, db, mute: !!st.xpMute[kk] });
   }
-  L.monitor = { target: st.monitor.target, devices: st.monitor.devices };
+  L.monitorRecent = st.monitorRecent;
   L.midi = { port: useMidi.getState().port, maps: useMidi.getState().maps };
   L.scenes = useScenes.getState().scenes;
   L.hotkeys = useHotkeys.getState().hotkeys;
@@ -163,22 +165,26 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         if (c.members.length) await syncMembers(id).catch(e => useStore.setState({ error: String(e) }));
       }
       // 3. outputs (a device that isn't present stays recorded but unconnected)
+      // Older layouts monitored a single output: its devices become that output's monitors.
+      const old = L.monitor;
+      const oldDevs = old ? (old.devices ?? (old.device ? [old.device] : [])) : [];
       for (const m of L.mixes) {
         const devs = m.devices ?? (m.device ? [m.device] : []);
+        const monitors = m.monitors ?? (old?.target === m.uid ? oldDevs : []);
         await newMix(m.name, devs, m.uid, devs.filter(d => !ren.has(d.id)).map(d => d.id));
         const n = useStore.getState().sinks.find(x => x.uid === m.uid)!;
         mixByUid.set(m.uid, n.id);
+        st.patchNode("sink", n.id, {
+          monitors,
+          monitorMemory: m.monitorMemory ?? (monitors.length ? monitors : undefined),
+          missing: [...new Set([...devs, ...monitors].map(d => d.id).filter(d => !ren.has(d)))],
+        });
         st.setSinkGain(n.id, m.gain); // always: a saved 0 dB (100%) must override the 80% default
         if (m.mute) st.setSinkMute(n.id, true);
         for (const f of m.fx ?? []) await addBuiltin("sink", n.id, f.kind, f.settings, f.bypass).catch(e => useStore.setState({ error: String(e) }));
       }
-      // 3b. the monitor (headphones) output: every chosen device is kept; absent ones are attached when they appear
-      const monDevs = L.monitor ? (L.monitor.devices ?? (L.monitor.device ? [L.monitor.device] : [])) : [];
-      if (monDevs.length) {
-        const target = L.monitor?.target ?? null;
-        st.setMonitorState({ devices: monDevs, missing: monDevs.filter(d => !ren.has(d.id)).map(d => d.id) });
-        if (target) await setMonitor(target).catch(e => { st.setMonitorState({ target }); useStore.setState({ error: String(e) }); });
-      }
+      if (L.monitorRecent) useStore.setState({ monitorRecent: L.monitorRecent });
+      else if (oldDevs.length) useStore.setState({ monitorRecent: { uid: old?.target && mixByUid.has(old.target) ? old.target : null, devices: oldDevs } });
       // 4. cables
       for (const c of L.cables) {
         const s = byUid.get(c.ch), k = mixByUid.get(c.mix);
@@ -186,7 +192,10 @@ export function restoreLayout(cat: Catalog): Promise<void> {
         st.connect(s, k, c.db);
         if (c.mute) st.toggleXpMute(s, k);
       }
-      syncMonitor();
+      // 5. monitors, after the cables: one that would feed back is refused by itself and never costs a saved cable
+      for (const n of useStore.getState().sinks) {
+        if (n.monitors?.length) await applyDevices(n.id).catch(e => useStore.setState({ error: String(e) }));
+      }
       await pushAllDuck();
       if (L.scenes) useScenes.getState().set({ scenes: L.scenes });
       if (L.hotkeys) useHotkeys.getState().set({ hotkeys: L.hotkeys });
@@ -262,7 +271,7 @@ export function startAutosave(): () => void {
   if (needsSave) write(); else last = JSON.stringify(snapshot(defaultsAdded));
   const unsub = useStore.subscribe((s, prev) => {
     if (s.sources === prev.sources && s.sinks === prev.sinks && s.xp === prev.xp && s.xpMute === prev.xpMute &&
-        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute && s.fx === prev.fx && s.monitor.target === prev.monitor.target && s.monitor.devices === prev.monitor.devices) return;
+        s.srcGain === prev.srcGain && s.srcMute === prev.srcMute && s.sinkGain === prev.sinkGain && s.sinkMute === prev.sinkMute && s.fx === prev.fx && s.monitorRecent === prev.monitorRecent) return;
     clearTimeout(timer);
     timer = setTimeout(write, 500);
   });

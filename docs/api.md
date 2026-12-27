@@ -17,12 +17,15 @@ as an open API.)
 ```json
 {
   "version": 1,
-  "outputs":  [{ "uid": "…", "name": "Personal Mix", "volume": 80, "mute": false, "devices": ["Headphones (…)"], "monitored": false }],
+  "outputs":  [{ "uid": "…", "name": "Personal Mix", "volume": 80, "mute": false, "devices": ["Headphones (…)"], "monitored": true, "monitors": ["Speakers (…)"] }],
   "channels": [{ "uid": "…", "name": "Game", "volume": 100, "mute": false }],
   "cables":   [{ "channel": "<uid>", "output": "<uid>", "volume": 100, "mute": false }],
   "monitor":  { "output": "<uid or null>", "device": "<name or null>" }
 }
 ```
+`devices` is what an output plays to; `monitors` is what it is monitored on. Every output can have its own monitors. The top-level
+`monitor` describes only the most recently monitored output and is kept for older clients.
+
 Volumes are percentages 0-100 (100 = full volume). Targets are chosen by `uid` (stable) or `name` (case-insensitive).
 
 ## Methods
@@ -34,7 +37,7 @@ Volumes are percentages 0-100 (100 = full volume). Targets are chosen by `uid` (
 | `adjustOutputVolume` | `{uid\|name, delta}` | add `delta` percentage points (negative to lower), clamped to 0-100 |
 | `setOutputMute` | `{uid\|name, mute: true\|false\|"toggle"}` | mute / unmute / toggle (default toggle) |
 | `setChannelVolume`, `adjustChannelVolume`, `setChannelMute` | same, for a channel | |
-| `setMonitorOutput` | `{output: uid\|name}` or `{output: null}` | monitor that output (one at a time) or stop. The monitor device is chosen in the app. |
+| `setMonitorOutput` | `{output: uid\|name}`, `{output: null, from: uid\|name}` or `{output: null}` | start monitoring that output (others keep theirs), stop for `from` only, or stop everywhere. Monitor devices are chosen in the app; stopping remembers them. |
 | `recallScene` | `{scene: name\|id}` | recall a saved scene: levels, mutes and connections. |
 | `saveScene` | `{name}` | save the current mix as a new scene. |
 

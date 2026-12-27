@@ -57,13 +57,15 @@ export function Matrix() {
       )}
       <div className="wl-grid" style={{ gridTemplateColumns: `360px ${"250px ".repeat(cols)}64px` }}>
         <div />
-        {s.sinks.map(k => (
+        {s.sinks.map(k => {
+          const lost = !!k.devices?.some(d => k.missing?.includes(d.id)); // a "plays to" device (monitors are shown elsewhere)
+          return (
           <div key={k.id} className={`colhead${s.sinkMute[k.id] ? " muted" : ""}${sinkLive(k.id) ? " live" : ""}`}>
             <Avatar node={k} />
             <div className="ct">
-              <div className="nm" title={k.name}>{s.monitor.target === k.uid && <span title="Monitored">🎧 </span>}{k.name}</div>
-              <button className={k.devices?.length ? (k.missing?.length ? "chip bad" : "chip") : "chip dim"} title={k.devices?.map(d => d.name).join("\n") || "Choose output devices"} onClick={() => setDialog({ t: "device", id: k.id })}>
-                {k.devices?.length ? `${k.devices[0].name}${k.devices.length > 1 ? ` +${k.devices.length - 1} more` : ""}${k.missing?.length ? " (not found)" : ""}` : "Virtual only · choose device"}
+              <div className="nm" title={k.name}>{!!k.monitors?.length && <span role="img" aria-label="Monitored" title={`Monitored on ${k.monitors.map(d => d.name).join(", ")}`}>🎧 </span>}{k.name}</div>
+              <button className={k.devices?.length ? (lost ? "chip bad" : "chip") : "chip dim"} title={k.devices?.map(d => d.name).join("\n") || "Choose output devices"} onClick={() => setDialog({ t: "device", id: k.id })}>
+                {k.devices?.length ? `${k.devices[0].name}${k.devices.length > 1 ? ` +${k.devices.length - 1} more` : ""}${lost ? " (not found)" : ""}` : "Virtual only · choose device"}
               </button>
               <PctSlider db={s.sinkGain[k.id] ?? 0} onDb={d => s.setSinkGain(k.id, d)} level={s.sinkMeter[k.id] ?? 0} tone="out" />
             </div>
@@ -72,7 +74,8 @@ export function Matrix() {
             <button className="icon" title="Effects" onClick={() => setFxOpen(`sink:${k.id}`)}>〰</button>
             <button className="icon x" title="Remove output" onClick={() => s.removeSink(k.id)}>×</button>
           </div>
-        ))}
+          );
+        })}
         <button className="addcol" title="Create virtual output" aria-label="Create virtual output" onClick={() => setDialog({ t: "mix" })} />
 
         {s.sources.map(src => (

@@ -1,4 +1,4 @@
-import { addBuiltinFx, listCatalog, renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setFxBypass, setMixDevice, setMixDevices } from "./engine";
+import { addBuiltinFx, listCatalog, renameEndpoint, createChannel, createInput, createMix, inTauri, removeMix, setChannelMembers, setFxBypass, setMixDevices } from "./engine";
 import { Device, Member, Node, useStore, uuid } from "./store";
 import { windowsName } from "./cables";
 import { pctToDb } from "./levels";
@@ -91,13 +91,37 @@ export async function newMix(name: string, devices: Device[] = [], uid: string =
   return node;
 }
 
-/** Set every device an output plays to (empty = virtual only). Devices that were missing and are still listed stay missing. */
+const sinkById = (id: number) => useStore.getState().sinks.find(n => n.id === id);
+
+/** Everything an output is chosen to play on: its "plays to" devices and its monitors, each once. */
+const chosenIds = (n: Pick<Node, "devices" | "monitors">) => [...new Set([...(n.devices ?? []), ...(n.monitors ?? [])].map(d => d.id))];
+
+/** Give the engine the output's devices and monitors together (absent ones are not opened). Rejects if the engine refuses. */
+async function pushDevices(id: number) {
+  const n = sinkById(id);
+  if (n && inTauri) await playTo(id, chosenIds(n).filter(d => !n.missing?.includes(d)));
+}
+
+/** Like `pushDevices`, but a monitor the engine refuses (it would feed back) never stops the "plays to" devices being applied. */
+export async function applyDevices(id: number) {
+  try { await pushDevices(id); }
+  catch (e) {
+    const n = sinkById(id);
+    if (!n?.monitors?.length) throw e;
+    await playTo(id, (n.devices ?? []).map(d => d.id).filter(d => !n.missing?.includes(d)));
+    useStore.setState({ error: `"${n.name}" isn't playing on its monitors: ${e}` });
+  }
+}
+
+/** Set every device an output plays to (empty = virtual only). Its monitors are left as they are. */
 export async function changeMixDevices(id: number, devices: Device[]) {
-  const node = useStore.getState().sinks.find(n => n.id === id);
-  const missing = (node?.missing ?? []).filter(m => devices.some(d => d.id === m));
-  const live = devices.filter(d => !missing.includes(d.id));
-  if (inTauri) await playTo(id, live.map(d => d.id));
+  const node = sinkById(id);
+  if (!node) return;
+  const chosen = chosenIds({ devices, monitors: node.monitors });
+  const missing = (node.missing ?? []).filter(m => chosen.includes(m));
   useStore.getState().patchNode("sink", id, { devices, missing });
+  try { await applyDevices(id); }
+  catch (e) { useStore.getState().patchNode("sink", id, { devices: node.devices, missing: node.missing }); throw e; }
 }
 
 let reviving = false;
@@ -105,9 +129,8 @@ let reviving = false;
  *  monitor device are all picked up when they show up (call every few seconds). */
 export async function reviveMissingDevices() {
   if (!inTauri || reviving) return;
-  const { sources, sinks, monitor } = useStore.getState();
-  const stalled = !!monitor.target && monitor.id === null && monitor.devices.length > 0; // couldn't start at startup
-  if (!stalled && !monitor.missing?.length && !sinks.some(n => n.missing?.length) && !sources.some(n => n.members?.some(m => m.type === "input" && m.missing))) return;
+  const { sources, sinks } = useStore.getState();
+  if (!sinks.some(n => n.missing?.length) && !sources.some(n => n.members?.some(m => m.type === "input" && m.missing))) return;
   reviving = true;
   try {
     const cat = await listCatalog();
@@ -122,19 +145,9 @@ export async function reviveMissingDevices() {
       const miss = n.missing ?? [];
       const still = miss.filter(id => !renders.has(id));
       if (still.length === miss.length) continue;
-      const live = (n.devices ?? []).filter(d => !still.includes(d.id));
-      await playTo(n.id, live.map(d => d.id)).catch(() => {});
       useStore.getState().patchNode("sink", n.id, { missing: still });
+      await applyDevices(n.id).catch(() => {});
     }
-    const mon = useStore.getState().monitor;
-    const miss = mon.missing ?? [];
-    const still = miss.filter(id => !renders.has(id));
-    if (still.length !== miss.length) {
-      if (mon.id !== null) await playTo(mon.id, mon.devices.filter(d => !still.includes(d.id)).map(d => d.id)).catch(() => {});
-      useStore.getState().setMonitorState({ missing: still });
-    }
-    const now = useStore.getState().monitor;
-    if (now.target && now.id === null && now.devices.length) await setMonitor(now.target).catch(() => {});
   } finally { reviving = false; }
 }
 
@@ -152,76 +165,57 @@ export async function nameVbCable(cable: { input: Device; output: Device }, mixN
   await Promise.all([renameEndpoint(cable.input.id, n), renameEndpoint(cable.output.id, n)]).catch(e => useStore.setState({ error: `Couldn't rename the Windows device: ${e}` }));
 }
 
-// ---- monitor: one output at a time is mirrored to a monitor device (headphones) ----
+// ---- monitors: each output can also be listened to on any number of devices ----
 
-/** Make the hidden monitor output match the monitored output's cables and level. Cheap; safe to call often. */
-export function syncMonitor() {
-  const st = useStore.getState();
-  const { target, id } = st.monitor;
-  if (id === null) return;
-  const node = target ? st.sinks.find(n => n.uid === target) : undefined;
-  if (!node) { void setMonitor(null); return; }
-  const want = new Map<number, number>();
-  for (const [kk, db] of Object.entries(st.xp)) {
-    const [s, k] = kk.split(":").map(Number);
-    if (k === node.id) want.set(s, st.xpMute[kk] ? -90 : db);
-  }
-  for (const kk of Object.keys(st.xp)) {
-    const [s, k] = kk.split(":").map(Number);
-    if (k === id && !want.has(s)) st.disconnect(s, id);
-  }
-  for (const [s, db] of want) {
-    if (st.xp[`${s}:${id}`] !== db) st.connect(s, id, db);
-  }
-  const g = st.sinkGain[node.id] ?? 0, m = !!st.sinkMute[node.id];
-  if ((st.sinkGain[id] ?? 0) !== g) st.setSinkGain(id, g);
-  if (!!st.sinkMute[id] !== m) st.setSinkMute(id, m);
+/** Replace one output's monitors. Adding one the engine refuses changes nothing; removing always takes effect. */
+async function setMonitors(uid: string, monitors: Device[], missing?: string[]) {
+  const node = useStore.getState().sinks.find(n => n.uid === uid);
+  if (!node) return;
+  const before = { monitors: node.monitors, monitorMemory: node.monitorMemory, missing: node.missing };
+  const chosen = chosenIds({ devices: node.devices, monitors });
+  const adding = monitors.some(d => !node.monitors?.some(x => x.id === d.id));
+  useStore.getState().patchNode("sink", node.id, {
+    monitors,
+    monitorMemory: monitors.length ? monitors : node.monitors?.length ? node.monitors : node.monitorMemory,
+    missing: (missing ?? node.missing ?? []).filter(m => chosen.includes(m)),
+  });
+  try { await (adding ? pushDevices(node.id) : applyDevices(node.id)); }
+  catch (e) { useStore.getState().patchNode("sink", node.id, before); throw e; }
+  useStore.setState(st => ({
+    monitorRecent: monitors.length ? { uid, devices: monitors }
+      : { uid: st.monitorRecent.uid === uid ? null : st.monitorRecent.uid, devices: st.monitorRecent.devices },
+  }));
 }
 
-/** Monitor `target` (an output's uid) on its monitor devices; null target = stop monitoring (the devices are remembered). Only one output is monitored at a time. */
-export async function setMonitor(target: string | null, devices?: Device[]) {
-  const st = useStore.getState();
-  const devs = devices ?? st.monitor.devices;
-  let id = st.monitor.id;
-  // devices that aren't present stay chosen (and saved) but aren't opened
-  const missing = (st.monitor.missing ?? []).filter(m => devs.some(d => d.id === m));
-  const live = devs.map(d => d.id).filter(d => !missing.includes(d));
-  if (target === null || devs.length === 0) {
-    if (id !== null) {
-      for (const kk of Object.keys(st.xp)) { const [s, k] = kk.split(":").map(Number); if (k === id) st.disconnect(s, id); }
-      st.setMonitorState({ target: null, id: null, devices: devs, missing });
-      if (inTauri) await removeMix(id).catch(() => {});
-    } else st.setMonitorState({ target: null, devices: devs, missing });
-    return;
-  }
-  const open = st.monitor.devices.map(d => d.id).filter(d => !st.monitor.missing?.includes(d));
-  const same = open.length === live.length && open.every(d => live.includes(d));
-  if (id === null) {
-    id = inTauri ? await createMix(null) : demoId++;
-    if (inTauri) {
-      try { await playTo(id, live); }
-      catch (e) { await removeMix(id).catch(() => {}); throw e; }
-    }
-    st.setMonitorState({ target, devices: devs, id, missing });
-  } else {
-    if (!same && inTauri) await playTo(id, live);
-    st.setMonitorState({ target, devices: devs, missing });
-  }
-  syncMonitor();
+/** Also play an output on a monitor device. Other outputs and its other monitors stay. */
+export async function addMonitorDevice(uid: string, device: Device) {
+  const node = useStore.getState().sinks.find(n => n.uid === uid);
+  if (!node || node.monitors?.some(d => d.id === device.id)) return;
+  await setMonitors(uid, [...(node.monitors ?? []), device], (node.missing ?? []).filter(m => m !== device.id)); // picked from the list, so it's here
 }
 
-/** Also play `target` on `device`. If another output was being monitored, monitoring moves to `target` with just this device. */
-export async function addMonitorDevice(target: string, device: Device) {
-  const st = useStore.getState().monitor;
-  const cur = st.target === target ? st.devices : [];
-  if (cur.some(d => d.id === device.id)) return;
-  await setMonitor(target, [...cur, device]);
+export async function removeMonitorDevice(uid: string, device: Device) {
+  const node = useStore.getState().sinks.find(n => n.uid === uid);
+  if (node) await setMonitors(uid, (node.monitors ?? []).filter(d => d.id !== device.id));
 }
 
-/** Stop playing the monitored output on `device`; monitoring stops when none are left. */
-export async function removeMonitorDevice(device: Device) {
-  const rest = useStore.getState().monitor.devices.filter(d => d.id !== device.id);
-  await setMonitor(rest.length ? useStore.getState().monitor.target : null, rest);
+/** Switch one output's monitoring off (remembering the devices) or back on. */
+export async function setMonitoring(uid: string, on: boolean) {
+  const node = useStore.getState().sinks.find(n => n.uid === uid);
+  if (!node || !!node.monitors?.length === on) return;
+  if (!on) return setMonitors(uid, []);
+  const devices = node.monitorMemory?.length ? node.monitorMemory : useStore.getState().monitorRecent.devices;
+  if (!devices.length) throw new Error("no monitor device chosen yet (Output dialog → Monitor)");
+  let missing = node.missing ?? [];
+  if (inTauri) {
+    const here = new Set((await listCatalog()).renders.map(d => d.id));
+    missing = [...missing.filter(m => !devices.some(d => d.id === m)), ...devices.filter(d => !here.has(d.id)).map(d => d.id)];
+  }
+  await setMonitors(uid, devices, missing);
+}
+
+export async function stopAllMonitoring() {
+  for (const { uid } of useStore.getState().sinks) await setMonitoring(uid, false);
 }
 
 /** Add any of the default channels (System, Browser, Stream, Music, Game, AUX) that aren't there yet. */
@@ -244,9 +238,3 @@ export function eligibleChannels(id: number): Node[] {
   };
   return sources.filter(n => n.id !== id && !contains(n, me.uid));
 }
-
-// Keep the monitor mirror current as cables/levels/outputs change.
-useStore.subscribe((s, p) => {
-  if (s.monitor.id === null) return;
-  if (s.xp !== p.xp || s.xpMute !== p.xpMute || s.sinkGain !== p.sinkGain || s.sinkMute !== p.sinkMute || s.sinks !== p.sinks) syncMonitor();
-});

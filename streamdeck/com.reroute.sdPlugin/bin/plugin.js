@@ -6727,7 +6727,7 @@ var Monitor = class extends Base {
   async onKeyDown(ev) {
     const s = ev.payload.settings, item = rr.find({ kind: "output", ref: s?.ref });
     try {
-      await rr.call("setMonitorOutput", { output: item?.monitored ? null : item?.uid ?? s?.ref });
+      await rr.call("setMonitorOutput", item?.monitored ? { output: null, from: item.uid } : { output: item?.uid ?? s?.ref });
     } catch (e) {
       await this.fail(ev, e);
     }
