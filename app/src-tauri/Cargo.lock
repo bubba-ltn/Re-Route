@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "reroute-app"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "midir",
  "reroute-core",
